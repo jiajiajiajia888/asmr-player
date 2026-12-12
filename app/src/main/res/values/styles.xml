@@ -1,0 +1,30 @@
+<resources>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#A3E5D1</item>
+        <item name="android:colorBackgroundFloating">#252D35</item>
+        <item name="android:textColorPrimary">#F1F5F5</item>
+        <item name="android:textColorSecondary">#ABB8BF</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowBackground">#101318</item>
+        <item name="android:alertDialogTheme">@style/DarkAlertDialog</item>
+    </style>
+    <style name="DarkAlertDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#A3E5D1</item>
+        <item name="android:colorBackgroundFloating">#252D35</item>
+        <item name="android:textColorPrimary">#F1F5F5</item>
+        <item name="android:textColorSecondary">#ABB8BF</item>
+        <item name="android:backgroundDimAmount">0.62</item>
+    </style>
+    <style name="GlassDialog" parent="android:style/Theme.Material.Dialog.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#A3E5D1</item>
+        <item name="android:textColorPrimary">#F1F5F5</item>
+        <item name="android:textColorSecondary">#ABB8BF</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+    </style>
+</resources>
