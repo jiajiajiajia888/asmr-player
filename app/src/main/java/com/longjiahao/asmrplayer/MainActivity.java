@@ -104,6 +104,22 @@ public class MainActivity extends Activity {
     private final ExecutorService writer=Executors.newSingleThreadExecutor();
     private RadioGroup channelMode;
     private Switch moving,surround;
+    private SeekBar delayTime;
+    private Switch delayEnabled,delayRight;
+    private TextView delayLabel;
+    private void fine(SeekBar bar,String name){
+        LinearLayout parent=(LinearLayout)bar.getParent();
+        int idx=parent.indexOfChild(bar);parent.removeView(bar);
+        LinearLayout line=new LinearLayout(this);line.setGravity(Gravity.CENTER_VERTICAL);
+        parent.addView(line,idx);
+        for(int sign:new int[]{-1,1}){
+            if(sign==1)line.addView(bar,new LinearLayout.LayoutParams(0,dp(48),1));
+            Button b=button(sign<0?"−":"＋",false);b.setPadding(0,0,0,0);
+            b.setContentDescription(name+(sign<0?"减小":"增大"));
+            b.setOnClickListener(v->bar.setProgress(bar.getProgress()+sign));
+            line.addView(b,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        }
+    }
     private SeekBar cycle,width,autoThreshold,distance,alternateSpeed;
     private RadioGroup spatialMode;private TextView distanceLabel,alternateSpeedLabel;private LinearLayout spatialControls,alternateControls;
     private TextView autoThresholdLabel;
@@ -121,6 +137,10 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED && !getSharedPreferences("offline-v1",0).getBoolean("asked",false)){
+          getSharedPreferences("offline-v1",0).edit().putBoolean("asked",true).apply();
+          requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},1951);
+        }
         library=new MediaLibrary(this);
         collectionsPanel=new CollectionsPanel(this,new CollectionsPanel.Host(){public void changed(){if(libraryRows[0]!=null)renderLibrary(false);if(libraryRows[1]!=null)renderLibrary(true);if(onlinePanel!=null)onlinePanel.refreshLibrary();}public void play(java.util.List<MediaRef> items,int index){startQueue(items,index);}public void next(MediaRef item){enqueueNext(item);}});
         buildUi();
@@ -423,12 +443,34 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void inlineSwipe(View target){
+        TextView hud=text("",15,GlassStyle.TEXT,true);hud.setGravity(Gravity.CENTER);hud.setBackgroundColor(0xcc101318);hud.setVisibility(View.GONE);
+        previewArea.addView(hud,new FrameLayout.LayoutParams(-1,dp(52),Gravity.CENTER));
+        target.setOnTouchListener(new View.OnTouchListener(){
+          float x,y;long pos,to;boolean drag;
+          public boolean onTouch(View v,android.view.MotionEvent e){
+           if(player==null)return false;
+           switch(e.getActionMasked()){
+            case 0 -> {x=e.getX();y=e.getY();pos=to=player.getCurrentPosition();drag=false;}
+            case 2 -> {float dx=e.getX()-x;if(Math.abs(dx)>dp(10)&&Math.abs(dx)>Math.abs(e.getY()-y)*1.3&&player.isCurrentMediaItemSeekable())drag=true;
+             if(drag){to=SwipeSeek.target(pos,dx,v.getWidth(),player.getDuration());hud.setText((to>=pos?"+":"−")+time(Math.abs(to-pos))+"   "+time(to)+" / "+time(player.getDuration()));hud.setVisibility(View.VISIBLE);}}
+            case 1 -> {hud.setVisibility(View.GONE);if(drag)queueSeek(to);else if(Math.abs(e.getY()-y)<dp(12))v.performClick();}
+            case 3 -> hud.setVisibility(View.GONE);
+           }return true;
+          }
+        });
+    }
+    private android.widget.ImageView albumArt;
     private void updatePreviewPresentation() {
         boolean split = windowMode == PlayerWindowLayout.Mode.SPLIT;
         boolean videoVisible = videoBox.getVisibility() == View.VISIBLE;
-        previewArea.setVisibility(split || videoVisible ? View.VISIBLE : View.GONE);
-        audioPlaceholder.setVisibility(split && !videoVisible ? View.VISIBLE : View.GONE);
-        if (split && !videoVisible) placeholderTitle.setText(selectedUri == null ? "尚未选择文件" : "音频播放");
+        previewArea.setVisibility(split || selectedUri!=null || videoVisible ? View.VISIBLE : View.GONE);
+        audioPlaceholder.setVisibility(!videoVisible ? View.VISIBLE : View.GONE);
+        if(!videoVisible && selectedUri!=null && albumArt!=null && !selectedUri.toString().equals(albumArt.getTag())){
+            albumArt.setImageDrawable(new UiIcon("music",ACCENT));
+            String key=selectedUri.toString();Covers.bind(albumArt,new MediaRef(key,"",false,key.startsWith("https://")?"bili":""),null);
+        }
+        if (!videoVisible) placeholderTitle.setText(selectedUri == null ? "尚未选择文件" : "音频播放");
     }
 
     private void setPreviewVisible(boolean visible) {
@@ -474,10 +516,10 @@ public class MainActivity extends Activity {
         LinearLayout audio = new LinearLayout(this);
         audio.setOrientation(LinearLayout.VERTICAL);
         audio.setGravity(Gravity.CENTER);
-        audio.setPadding(dp(20), dp(24), dp(20), dp(24));
+        audio.setPadding(0,0,0,0);
         audio.setBackground(GlassStyle.material(this, GlassStyle.Material.PANEL, 24));
         audio.setVisibility(View.GONE);
-        View artwork = LibraryStyle.badge(this, "music", ACCENT);
+        android.widget.ImageView artwork = albumArt = LibraryStyle.badge(this, "music", ACCENT);
         artwork.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         audio.addView(artwork, new LinearLayout.LayoutParams(dp(76), dp(76)));
         gap(audio, 16);
@@ -490,6 +532,7 @@ public class MainActivity extends Activity {
         audioSlot.topMargin = dp(14);
         previewArea.addView(audio, audioSlot);
         audioPlaceholder = audio;
+        inlineSwipe(videoBox);inlineSwipe(audio);
         previewArea.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> updatePreviewSize());
         playerPage.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> updatePreviewSize());
     }
@@ -527,7 +570,7 @@ public class MainActivity extends Activity {
         panel.setBackground(GlassStyle.material(this, GlassStyle.Material.PANEL, 24));
         LinearLayout main = new LinearLayout(this);
         main.setGravity(Gravity.CENTER_VERTICAL);
-        main.addView(skipButton(-10, true), new LinearLayout.LayoutParams(0, dp(56), 1));
+        main.addView(skipButton(-60,false),new LinearLayout.LayoutParams(0,dp(48),1));main.addView(skipButton(-10, true), new LinearLayout.LayoutParams(0, dp(56), 1));
         playButton = iconButton("play", true);
         playButton.setBackground(GlassStyle.control(this, GlassStyle.Material.PRIMARY, 100));
         playButton.setContentDescription("播放");
@@ -535,12 +578,7 @@ public class MainActivity extends Activity {
         playButton.setOnClickListener(v -> togglePlay());
         main.addView(playButton, new LinearLayout.LayoutParams(dp(58), dp(58)));
         main.addView(skipButton(10, true), new LinearLayout.LayoutParams(0, dp(56), 1));
-        panel.addView(main);
-        LinearLayout more = new LinearLayout(this);
-        for (int seconds : new int[]{-60, -30, 30, 60}) {
-            more.addView(skipButton(seconds, false), new LinearLayout.LayoutParams(0, dp(48), 1));
-        }
-        panel.addView(more);
+        main.addView(skipButton(60,false),new LinearLayout.LayoutParams(0,dp(48),1));panel.addView(main);
         return panel;
     }
 
@@ -549,7 +587,7 @@ public class MainActivity extends Activity {
         String duration = magnitude == 60 ? "1分钟" : magnitude + "秒";
         String label = (seconds < 0 ? "−" : "+") + duration;
         Button skip = button(label, false);
-        skip.setTextSize(primary ? 16 : 12);
+        skip.setTextSize(primary ? 13 : 12);
         skip.setTextColor(primary ? ACCENT : LibraryStyle.MUTED);
         skip.setPadding(0, 0, 0, 0);
         skip.setMinWidth(0);
@@ -600,9 +638,24 @@ public class MainActivity extends Activity {
         channelPanel.addView(text("保留原声道：保留文件原来的左右声音。\n\n左复制到右：两耳都播放左声道，适合只有左边有声。\n\n右复制到左：两耳都播放右声道，适合只有右边有声。\n\n单声道转双声道／居中：根据声道能量混合后送到两耳，并减轻反相抵消；居中会改变原立体声空间，不能保持所有原始细节。单声道文件本来就会自动复制到两耳。\n\n自动声道补全：跟随有声的一边补到较安静的一边；两边正常有声时保留原声道。检测使用原始声音，先补全，再应用左右移动或环绕。\n\n复制或居中本身不产生环绕感，在环绕效果入口选择左右环绕或耳机环绕。",14,GlassStyle.MUTED,false));
         movingPanel=column(20);moving=new Switch(this);moving.setText("左右循环移动");moving.setTextColor(GlassStyle.TEXT);moving.setMinHeight(dp(52));spatialMode=new RadioGroup(this);String[] spatialNames={"关闭环绕","左右环绕","耳机环绕","左右交替"};int[] spatialIds={R.id.spatial_off,R.id.spatial_left,R.id.spatial_headphone,R.id.spatial_alternate};for(int i=0;i<4;i++){RadioButton option=new RadioButton(this);option.setId(spatialIds[i]);option.setText(spatialNames[i]);option.setTextColor(GlassStyle.TEXT);option.setMinHeight(dp(48));spatialMode.addView(option);}movingPanel.addView(spatialMode);spatialControls=column(0);alternateControls=column(0);movingPanel.addView(alternateControls);movingPanel.addView(spatialControls);alternateSpeedLabel=text("",16,ACCENT,true);alternateControls.addView(alternateSpeedLabel);alternateSpeed=new SeekBar(this);alternateSpeed.setMax((EffectDefaults.ALTERNATE_MAX_MILLIS-EffectDefaults.ALTERNATE_MIN_MILLIS)/EffectDefaults.ALTERNATE_STEP_MILLIS);alternateSpeed.setProgress((EffectDefaults.ALTERNATE_MILLIS-EffectDefaults.ALTERNATE_MIN_MILLIS)/EffectDefaults.ALTERNATE_STEP_MILLIS);alternateControls.addView(alternateSpeed,new LinearLayout.LayoutParams(-1,dp(52)));alternateControls.addView(text("每0.05～2.00秒换一边，每档0.01秒。默认左侧发声0.20秒，再换右侧0.20秒，完整一轮0.40秒。先合并两侧声音再交替输出；已选声道复制时按所选声道处理。切换边缘短暂淡出、淡入，减轻爆音。左右交替与两种环绕效果只能选一个。",13,GlassStyle.MUTED,false));spatialControls.addView(text("效果调节",18,ACCENT,true));spatialPath=text("",16,ACCENT,true);spatialControls.addView(spatialPath);gap(spatialControls,12);effectLabel=text("",16,GlassStyle.TEXT,false);spatialControls.addView(effectLabel);gap(spatialControls,12);spatialControls.addView(text("循环时间：0.1～10秒（每档0.1秒）",14,GlassStyle.MUTED,false));cycle=new SeekBar(this);cycle.setMax(99);cycle.setProgress(29);spatialControls.addView(cycle,new LinearLayout.LayoutParams(-1,dp(52)));spatialControls.addView(text("移动幅度：0～300%",14,GlassStyle.MUTED,false));width=new SeekBar(this);width.setMax(EffectDefaults.MAX_WIDTH);width.setProgress(100);spatialControls.addView(width,new LinearLayout.LayoutParams(-1,dp(52)));distanceLabel=text("",14,ACCENT,false);spatialControls.addView(distanceLabel);distance=new SeekBar(this);distance.setMax(100);distance.setProgress(45);spatialControls.addView(distance,new LinearLayout.LayoutParams(-1,dp(52)));spatialControls.addView(text("空间距离：0保留贴耳效果，调高增加短时空间反射。不是实际米数。左右环绕沿左右移动，耳机环绕使用双耳模型绕头旋转；两者只能选一个。戴耳机试听，反射太强会改变原录音的清晰度。",13,GlassStyle.MUTED,false));
         surround=new Switch(this);
-        android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);if(!prefs.getBoolean("defaults13",false))prefs.edit().putInt("cycleTenths",30).putInt("width",100).putBoolean("defaults13",true).apply();if(!prefs.getBoolean("autoDefaults141",false))prefs.edit().putInt("autoDepthDb",30).putBoolean("autoDefaults141",true).apply();if(!prefs.getBoolean("spatialDefaults162",false))prefs.edit().putInt("cycleTenths",EffectDefaults.CYCLE_TENTHS).putInt("width",EffectDefaults.WIDTH).putInt("distance",EffectDefaults.DISTANCE).putBoolean("spatialDefaults162",true).apply();int mode=Math.max(0,Math.min(4,prefs.getInt("mode",0)));int tenths=Math.max(1,Math.min(100,prefs.getInt("cycleTenths",30)));autoThreshold.setProgress(Math.max(0,Math.min(70,prefs.getInt("autoDepthDb",30))));channelMode.check(MODE_IDS[mode]);moving.setChecked(prefs.getBoolean("moving",false));surround.setChecked(prefs.getBoolean("surround",false));if(surround.isChecked())moving.setChecked(false);boolean alternating=prefs.getBoolean("alternating",false);if(alternating){moving.setChecked(false);surround.setChecked(false);}spatialMode.check(alternating?R.id.spatial_alternate:surround.isChecked()?R.id.spatial_headphone:moving.isChecked()?R.id.spatial_left:R.id.spatial_off);alternateSpeed.setProgress((Math.max(EffectDefaults.ALTERNATE_MIN_MILLIS,Math.min(EffectDefaults.ALTERNATE_MAX_MILLIS,prefs.getInt("alternateMillis",EffectDefaults.ALTERNATE_MILLIS)))-EffectDefaults.ALTERNATE_MIN_MILLIS)/EffectDefaults.ALTERNATE_STEP_MILLIS);distance.setProgress(Math.max(0,Math.min(100,prefs.getInt("distance",45))));cycle.setProgress(tenths-1);width.setProgress(Math.max(0,Math.min(EffectDefaults.MAX_WIDTH,prefs.getInt("width",EffectDefaults.WIDTH))));
+        android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);if(!prefs.getBoolean("defaults13",false))prefs.edit().putInt("cycleTenths",30).putInt("width",100).putBoolean("defaults13",true).apply();if(!prefs.getBoolean("autoDefaults141",false))prefs.edit().putInt("autoDepthDb",30).putBoolean("autoDefaults141",true).apply();if(!prefs.getBoolean("spatialDefaults200",false)&&prefs.getBoolean("spatialDefaults162",false)&&(prefs.getInt("cycleTenths",45)!=45||prefs.getInt("width",200)!=200||prefs.getInt("distance",50)!=50))prefs.edit().putBoolean("spatialDefaults200",true).apply();if(!prefs.getBoolean("spatialDefaults200",false))prefs.edit().putInt("cycleTenths",EffectDefaults.CYCLE_TENTHS).putInt("width",EffectDefaults.WIDTH).putInt("distance",EffectDefaults.DISTANCE).putBoolean("spatialDefaults200",true).apply();int mode=Math.max(0,Math.min(4,prefs.getInt("mode",0)));int tenths=Math.max(1,Math.min(100,prefs.getInt("cycleTenths",30)));autoThreshold.setProgress(Math.max(0,Math.min(70,prefs.getInt("autoDepthDb",30))));channelMode.check(MODE_IDS[mode]);moving.setChecked(prefs.getBoolean("moving",false));surround.setChecked(prefs.getBoolean("surround",false));if(surround.isChecked())moving.setChecked(false);boolean alternating=prefs.getBoolean("alternating",false);if(alternating){moving.setChecked(false);surround.setChecked(false);}spatialMode.check(alternating?R.id.spatial_alternate:surround.isChecked()?R.id.spatial_headphone:moving.isChecked()?R.id.spatial_left:R.id.spatial_off);alternateSpeed.setProgress((Math.max(EffectDefaults.ALTERNATE_MIN_MILLIS,Math.min(EffectDefaults.ALTERNATE_MAX_MILLIS,prefs.getInt("alternateMillis",EffectDefaults.ALTERNATE_MILLIS)))-EffectDefaults.ALTERNATE_MIN_MILLIS)/EffectDefaults.ALTERNATE_STEP_MILLIS);distance.setProgress(Math.max(0,Math.min(100,prefs.getInt("distance",45))));cycle.setProgress(tenths-1);width.setProgress(Math.max(0,Math.min(EffectDefaults.MAX_WIDTH,prefs.getInt("width",EffectDefaults.WIDTH))));
 
-        channelMode.setOnCheckedChangeListener((g,id)->updateEffects());spatialMode.setOnCheckedChangeListener((g,id)->{moving.setChecked(id==R.id.spatial_left);surround.setChecked(id==R.id.spatial_headphone);updateEffects();});SeekBar.OnSeekBarChangeListener effects=new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int p,boolean user){updateEffects();}};cycle.setOnSeekBarChangeListener(effects);width.setOnSeekBarChangeListener(effects);autoThreshold.setOnSeekBarChangeListener(effects);distance.setOnSeekBarChangeListener(effects);alternateSpeed.setOnSeekBarChangeListener(effects);Button reset=button("一键默认",true);movingPanel.addView(reset,new LinearLayout.LayoutParams(-1,dp(48)));reset.setOnClickListener(v->{if(spatialMode.getCheckedRadioButtonId()==R.id.spatial_alternate){alternateSpeed.setProgress((EffectDefaults.ALTERNATE_MILLIS-EffectDefaults.ALTERNATE_MIN_MILLIS)/EffectDefaults.ALTERNATE_STEP_MILLIS);updateEffects();return;}cycle.setProgress(EffectDefaults.CYCLE_TENTHS-1);width.setProgress(EffectDefaults.WIDTH);distance.setProgress(EffectDefaults.DISTANCE);updateEffects();});
+        fine(cycle,"循环时间");fine(width,"移动幅度");fine(distance,"空间距离");fine(alternateSpeed,"交替间隔");
+        delayEnabled=new Switch(this);delayRight=new Switch(this);
+        delayEnabled.setText("声道延迟");delayRight.setText("改为右耳延迟");
+        delayEnabled.setChecked(prefs.getBoolean("lagEnabled",false));delayRight.setChecked(prefs.getBoolean("lagRight",false));
+        for(Switch sw:new Switch[]{delayEnabled,delayRight}){sw.setTextColor(GlassStyle.TEXT);sw.setMinHeight(dp(48));movingPanel.addView(sw);}
+        delayLabel=text("",15,ACCENT,true);movingPanel.addView(delayLabel);
+        delayTime=new SeekBar(this);delayTime.setMax(299);delayTime.setProgress(prefs.getInt("lag",49));movingPanel.addView(delayTime);fine(delayTime,"延迟");
+        LinearLayout shortcuts=new LinearLayout(this);movingPanel.addView(shortcuts);
+        for(int value:new int[]{10,20,50,100,200,300}){
+          Button b=button((value<100?String.valueOf(value/100f):String.valueOf(value/100))+"s",false);
+          b.setPadding(0,0,0,0);b.setTextSize(12);b.setMinWidth(0);
+          b.setOnClickListener(v->{delayTime.setProgress(value-1);delayEnabled.setChecked(true);});
+          shortcuts.addView(b,new LinearLayout.LayoutParams(0,dp(48),1));
+        }
+        delayEnabled.setOnCheckedChangeListener((b,on)->updateEffects());delayRight.setOnCheckedChangeListener((b,on)->updateEffects());
+        channelMode.setOnCheckedChangeListener((g,id)->updateEffects());spatialMode.setOnCheckedChangeListener((g,id)->{moving.setChecked(id==R.id.spatial_left);surround.setChecked(id==R.id.spatial_headphone);updateEffects();});SeekBar.OnSeekBarChangeListener effects=new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int p,boolean user){updateEffects();}};delayTime.setOnSeekBarChangeListener(effects);cycle.setOnSeekBarChangeListener(effects);width.setOnSeekBarChangeListener(effects);autoThreshold.setOnSeekBarChangeListener(effects);distance.setOnSeekBarChangeListener(effects);alternateSpeed.setOnSeekBarChangeListener(effects);Button reset=button("一键默认",true);movingPanel.addView(reset,new LinearLayout.LayoutParams(-1,dp(48)));reset.setOnClickListener(v->{delayTime.setProgress(49);delayRight.setChecked(false);if(spatialMode.getCheckedRadioButtonId()==R.id.spatial_alternate){alternateSpeed.setProgress((EffectDefaults.ALTERNATE_MILLIS-EffectDefaults.ALTERNATE_MIN_MILLIS)/EffectDefaults.ALTERNATE_STEP_MILLIS);updateEffects();return;}cycle.setProgress(EffectDefaults.CYCLE_TENTHS-1);width.setProgress(EffectDefaults.WIDTH);distance.setProgress(EffectDefaults.DISTANCE);updateEffects();});
     }
     private void showPanel(String title,LinearLayout panel){if(panel.getParent()!=null)((android.view.ViewGroup)panel.getParent()).removeView(panel);android.app.Dialog dialog=new android.app.Dialog(this,R.style.GlassDialog);LinearLayout wrap=column(0);wrap.setClipToPadding(false);TextView heading=text(title,21,GlassStyle.TEXT,true);heading.setPadding(dp(20),dp(8),dp(20),dp(8));wrap.addView(heading);ScrollView scroll=new ScrollView(this);scroll.addView(panel);wrap.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));Button done=button("完成",true);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(52));lp.setMargins(dp(20),dp(8),dp(20),dp(8));wrap.addView(done,lp);done.setOnClickListener(v->dialog.dismiss());dialog.setContentView(wrap);effectsDialog=dialog;dialog.setOnDismissListener(d->{scroll.removeView(panel);if(effectsDialog==dialog)effectsDialog=null;});dialog.show();android.view.Window window=dialog.getWindow();if(window!=null){GlassWindow.apply(window);AdaptiveDialogLayout.apply(this,window,460);}}
     private void chooseTimer() {
@@ -664,14 +717,14 @@ public class MainActivity extends Activity {
         }
     }
     private void renderLibrary(boolean video){
-        LinearLayout rows=libraryRows[video?1:0];rows.removeAllViews();java.util.List<MediaLibrary.Entry> entries=library.list(video);LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);heading.addView(text(video?"视频":"音乐",28,GlassStyle.TEXT,true),new LinearLayout.LayoutParams(0,-2,1));Button add=button(video?"＋ 导入视频":"＋ 导入音乐",true);add.setTextSize(14);heading.addView(add,new LinearLayout.LayoutParams(dp(136),dp(48)));add.setOnClickListener(v->importFiles(video));rows.addView(heading);gap(rows,10);rows.addView(text(video?"退出页面，声音继续播放":"直接读取源文件",14,GlassStyle.MUTED,false));gap(rows,18);if(entries.isEmpty())rows.addView(LibraryStyle.empty(this,video?"video":"music",video?"还没有导入视频":"还没有导入音乐",video?"点上方的导入视频，从本机选择文件。":"点上方的导入音乐，从本机选择文件。"));
-        for(MediaLibrary.Entry entry:entries){LinearLayout row=new LinearLayout(this);row.setTag(entry.uri());row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(10),dp(12),dp(4),dp(12));LibraryStyle.card(row,entry.uri().equals(selectedUri==null?"":selectedUri.toString()));android.widget.ImageView preview=new android.widget.ImageView(this);preview.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);preview.setBackground(GlassStyle.material(this, GlassStyle.Material.PANEL, 12));preview.setClipToOutline(true);preview.setImageDrawable(icon(video?"video":"music",ACCENT,28));row.addView(preview,new LinearLayout.LayoutParams(dp(video?100:52),dp(video?62:52)));LinearLayout labels=new LinearLayout(this);labels.setOrientation(LinearLayout.VERTICAL);labels.setPadding(dp(12),0,dp(4),0);TextView name=text(entry.name(),16,GlassStyle.TEXT,true);name.setMaxLines(2);labels.addView(name);TextView detail=text("源文件",12,GlassStyle.MUTED,false);labels.addView(detail);row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));row.addView(collectionsPanel.heart(MediaRef.local(entry)),new LinearLayout.LayoutParams(dp(48),dp(48)));Button info=LibraryStyle.more(this,entry.name());info.setContentDescription(entry.name()+"操作");row.addView(info,new LinearLayout.LayoutParams(dp(48),dp(48)));info.setOnClickListener(v->new android.app.AlertDialog.Builder(this).setTitle(entry.name()).setItems(new String[]{"加入清单","信息","下一首播放","移出列表"},(d,which)->{MediaRef item=MediaRef.local(entry);if(which==0)collectionsPanel.addTo(item);else if(which==1)collectionsPanel.information(item);else if(which==2)enqueueNext(item);else{library.remove(entry.uri());renderLibrary(video);}}).setNegativeButton("返回",null).show());row.setOnClickListener(v->{java.util.List<MediaRef> tracks=localQueue(video);int index=0;for(int j=0;j<tracks.size();j++)if(tracks.get(j).uri().equals(entry.uri())){index=j;break;}startQueue(tracks,index);});LibraryStyle.addCard(rows,row);applyCachedDetails(entry,preview,detail);}
+        LinearLayout rows=libraryRows[video?1:0];rows.removeAllViews();java.util.List<MediaLibrary.Entry> entries=library.list(video);LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);heading.addView(text(video?"视频":"音乐",28,GlassStyle.TEXT,true),new LinearLayout.LayoutParams(0,-2,1));Button add=button(video?"＋ 导入视频":"＋ 导入音乐",true);add.setTextSize(14);heading.addView(add,new LinearLayout.LayoutParams(dp(136),dp(48)));add.setOnClickListener(v->importFiles(video));rows.addView(heading);if(video)Covers.toggle(this,heading,"video",()->renderLibrary(true));int number=0;gap(rows,10);rows.addView(text(video?"退出页面，声音继续播放":"直接读取源文件",14,GlassStyle.MUTED,false));gap(rows,18);if(entries.isEmpty())rows.addView(LibraryStyle.empty(this,video?"video":"music",video?"还没有导入视频":"还没有导入音乐",video?"点上方的导入视频，从本机选择文件。":"点上方的导入音乐，从本机选择文件。"));
+        for(MediaLibrary.Entry entry:entries){LinearLayout row=new LinearLayout(this);row.setTag(entry.uri());row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(10),dp(12),dp(4),dp(12));LibraryStyle.card(row,entry.uri().equals(selectedUri==null?"":selectedUri.toString()));android.widget.ImageView preview=new android.widget.ImageView(this);preview.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);preview.setBackground(GlassStyle.material(this, GlassStyle.Material.PANEL, 12));preview.setClipToOutline(true);preview.setImageDrawable(icon(video?"video":"music",ACCENT,28));row.addView(preview,new LinearLayout.LayoutParams(dp(video?100:52),dp(video?62:52)));LinearLayout labels=new LinearLayout(this);labels.setOrientation(LinearLayout.VERTICAL);labels.setPadding(dp(12),0,dp(4),0);TextView name=text(entry.name(),16,GlassStyle.TEXT,true);name.setMaxLines(2);labels.addView(name);TextView detail=text("源文件",12,GlassStyle.MUTED,false);labels.addView(detail);row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));row.addView(collectionsPanel.heart(MediaRef.local(entry)),new LinearLayout.LayoutParams(dp(48),dp(48)));Button info=LibraryStyle.more(this,entry.name());info.setContentDescription(entry.name()+"操作");row.addView(info,new LinearLayout.LayoutParams(dp(48),dp(48)));info.setOnClickListener(v->new android.app.AlertDialog.Builder(this).setTitle(entry.name()).setItems(new String[]{"加入清单","信息","下一首播放","移出列表"},(d,which)->{MediaRef item=MediaRef.local(entry);if(which==0)collectionsPanel.addTo(item);else if(which==1)collectionsPanel.information(item);else if(which==2)enqueueNext(item);else{library.remove(entry.uri());renderLibrary(video);}}).setNegativeButton("返回",null).show());row.setOnClickListener(v->{java.util.List<MediaRef> tracks=localQueue(video);int index=0;for(int j=0;j<tracks.size();j++)if(tracks.get(j).uri().equals(entry.uri())){index=j;break;}startQueue(tracks,index);});if(video)Covers.add(this,rows,row,preview,MediaRef.local(entry),"video",number++);else{LibraryStyle.addCard(rows,row);applyCachedDetails(entry,preview,detail);}}
         scheduleDetails();
     }
     private void applyCachedDetails(MediaLibrary.Entry entry,android.widget.ImageView preview,TextView detail){String duration=durationCache.get(entry.uri());if(duration!=null)detail.setText(duration);android.graphics.Bitmap cached=thumbnailCache.get(entry.uri());if(cached!=null)preview.setImageBitmap(cached);}
     private void scheduleDetails(){handler.removeCallbacks(readVisibleDetails);if(activePage>0 && activePage<3 && visible)handler.postDelayed(readVisibleDetails,100);}
     private void loadVisibleDetails(){
-        if(destroyed || !visible || detailsBusy || activePage==0 || activePage>2 || player!=null && player.getPlaybackState()==Player.STATE_BUFFERING)return;
+        if(destroyed || !visible || detailsBusy || activePage==0 || activePage>1 || player!=null && player.getPlaybackState()==Player.STATE_BUFFERING)return;
         LinearLayout rows=libraryRows[activePage-1];android.graphics.Rect visibleRect=new android.graphics.Rect();
         for(int i=0;i<rows.getChildCount();i++){View view=rows.getChildAt(i);if(!(view.getTag() instanceof String uri) || !view.getGlobalVisibleRect(visibleRect))continue;
             MediaLibrary.Entry entry=library.find(uri);if(entry==null)continue;LinearLayout row=(LinearLayout)view;android.widget.ImageView preview=(android.widget.ImageView)row.getChildAt(0);TextView detail=(TextView)((LinearLayout)row.getChildAt(1)).getChildAt(1);applyCachedDetails(entry,preview,detail);if(durationCache.containsKey(uri))continue;loadDetails(entry,preview,detail);break;
@@ -718,12 +771,15 @@ public class MainActivity extends Activity {
 
     private int copyMode(){for(int i=0;i<MODE_IDS.length;i++)if(channelMode.getCheckedRadioButtonId()==MODE_IDS[i])return i;return 0;}
     private void updateEffects(){
-        if(channelMode==null || cycle==null || width==null)return;
+        if(channelMode==null || cycle==null || width==null || delayTime==null)return;
         double seconds=(cycle.getProgress()+1)/10.0;boolean alternating=spatialMode.getCheckedRadioButtonId()==R.id.spatial_alternate;int alternateMillis=EffectDefaults.ALTERNATE_MIN_MILLIS+alternateSpeed.getProgress()*EffectDefaults.ALTERNATE_STEP_MILLIS;spatialControls.setVisibility(alternating?View.GONE:View.VISIBLE);alternateControls.setVisibility(alternating?View.VISIBLE:View.GONE);alternateSpeedLabel.setText(String.format(Locale.CHINA,"每%.2f秒换一边 · 一轮%.2f秒",alternateMillis/1000.0,alternateMillis/500.0));
-        soundProcessor.settings=new SoundEngine.Settings(copyMode(),moving.isChecked(),seconds,width.getProgress()/100.0,surround.isChecked(),-autoThreshold.getProgress(),distance.getProgress()/100.0,alternating,alternateMillis/1000.0);
+        soundProcessor.settings=new SoundEngine.Settings(copyMode(),moving.isChecked(),seconds,width.getProgress()/100.0,surround.isChecked(),-autoThreshold.getProgress(),distance.getProgress()/100.0,alternating,alternateMillis/1000.0,delayEnabled.isChecked()?(delayRight.isChecked()?-1:1)*(delayTime.getProgress()+1)*10:0);
+        delayLabel.setText(String.format(Locale.CHINA,"%s耳延迟 %.2f 秒",delayRight.isChecked()?"右":"左",(delayTime.getProgress()+1)*.01));
+        getPreferences(0).edit().putBoolean("lagEnabled",delayEnabled.isChecked()).putBoolean("lagRight",delayRight.isChecked()).putInt("lag",delayTime.getProgress()).apply();
         autoThresholdLabel.setText(String.format(Locale.CHINA,"自动补全检测阈值：%d分贝",autoThreshold.getProgress()));autoThreshold.setEnabled(copyMode()==4);
         effectLabel.setText(String.format(Locale.CHINA,"循环%.1f秒 · 幅度%d%%",seconds,width.getProgress()));
         if(channelSummary!=null){String[] labels={"保留原声道","左复制到右","右复制到左","单声道转双声道／居中","自动声道补全"};channelSummary.setText(labels[copyMode()]);movingSummary.setText(alternating?String.format(Locale.CHINA,"左右交替 · 每%.2f秒换边",alternateMillis/1000.0):surround.isChecked()?String.format(Locale.CHINA,"耳机环绕 · %.1f秒",seconds):moving.isChecked()?String.format(Locale.CHINA,"左右环绕 · %.1f秒",seconds):"未开启");}
+        if(movingSummary!=null&&delayEnabled.isChecked())movingSummary.append(" · "+delayLabel.getText());
         spatialPath.setText(surround.isChecked()?"左 → 前 → 右 → 后 → 左":"左 → 中 → 右 → 中 → 左");
         distanceLabel.setText("空间距离："+distance.getProgress()+"%");getPreferences(MODE_PRIVATE).edit().putBoolean("alternating",alternating).putInt("alternateMillis",alternateMillis).putInt("distance",distance.getProgress()).putInt("autoDepthDb",autoThreshold.getProgress()).putBoolean("surround",surround.isChecked()).putInt("mode",copyMode()).putBoolean("moving",moving.isChecked()).putInt("cycleTenths",cycle.getProgress()+1).putInt("width",width.getProgress()).apply();
     }
@@ -827,7 +883,7 @@ public class MainActivity extends Activity {
     @android.annotation.SuppressLint("GestureBackNavigation")
     @Override public void onBackPressed(){if(fullscreen)exitFullscreen();else super.onBackPressed();}
     @Override public void onConfigurationChanged(android.content.res.Configuration configuration) {
-        super.onConfigurationChanged(configuration);
+        super.onConfigurationChanged(configuration);renderLibrary(true);onlinePanel.refreshLibrary();
         shell.post(() -> {
             applyWindowLayout(appFrame.getWidth(), appFrame.getHeight());
             updatePreviewSize();

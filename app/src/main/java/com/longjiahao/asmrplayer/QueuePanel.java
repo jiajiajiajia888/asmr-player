@@ -12,16 +12,29 @@ public final class QueuePanel {
  private final List<MediaRef> available;
  private AlertDialog picker;
  private final Handler main=new Handler(Looper.getMainLooper());
- private LinearLayout rows;private Button mode;private Dialog dialog;private int index=-2,orderMode=-1;private List<MediaRef> displayed=Collections.emptyList(),pending=Collections.emptyList();
+ private boolean editing;private ScrollView viewport;private LinearLayout rows;private Button mode;private Dialog dialog;private int index=-2,orderMode=-1;private List<MediaRef> displayed=Collections.emptyList(),pending=Collections.emptyList();
  private final Runnable tick=new Runnable(){public void run(){if(dialog==null || !dialog.isShowing())return;if(index!=queue.order.index() || orderMode!=queue.order.mode() || !displayed.equals(queue.order.items()) || !pending.equals(queue.order.nextUp()))render();main.postDelayed(this,500);}};
  public QueuePanel(Activity activity,QueuePlayer queue,Runnable changed,List<MediaRef> available){this.activity=activity;this.queue=queue;this.changed=changed;this.available=List.copyOf(available);}
  public void close(){main.removeCallbacks(tick);if(picker!=null)picker.dismiss();if(dialog!=null)dialog.dismiss();}
- public void show(){
+ public void show(){editing=false;
   LinearLayout panel=column();panel.setPadding(dp(16),dp(18),dp(16),dp(12));
-  LinearLayout header=new LinearLayout(activity);header.setGravity(Gravity.CENTER_VERTICAL);header.addView(LibraryStyle.text(activity,"播放列表",23,true),new LinearLayout.LayoutParams(0,-2,1));Button close=button("关闭");header.addView(close);panel.addView(header);
+  android.widget.TextView handle=LibraryStyle.text(activity,"━",20,true);
+  handle.setGravity(Gravity.CENTER);panel.addView(handle,new LinearLayout.LayoutParams(-1,dp(36)));
+  handle.setOnTouchListener(new View.OnTouchListener(){
+   float y;
+   public boolean onTouch(View v,MotionEvent e){
+    if(e.getAction()==0)y=e.getRawY();
+    if(e.getAction()==1&&dialog!=null){
+     if(e.getRawY()-y>dp(46))dialog.dismiss();
+     if(y-e.getRawY()>dp(36))dialog.getWindow().setLayout(dialog.getWindow().getAttributes().width,-1);
+    }return true;
+   }
+  });
+  LinearLayout header=new LinearLayout(activity);header.setGravity(Gravity.CENTER_VERTICAL);header.addView(LibraryStyle.text(activity,"播放列表",23,true),new LinearLayout.LayoutParams(0,-2,1));Button edit=button("编辑");header.addView(edit);edit.setOnClickListener(v->{editing=!editing;edit.setText(editing?"完成":"编辑");render();});
+  Button close=button("关闭");header.addView(close);panel.addView(header);
   mode=button("");LibraryStyle.card(mode,false);panel.addView(mode,new LinearLayout.LayoutParams(-1,dp(48)));mode.setOnClickListener(v->chooseMode());
-  TextView hint=LibraryStyle.text(activity,"点条目播放。移出只影响当前播放列表。",13,false);hint.setPadding(0,dp(12),0,dp(8));panel.addView(hint);
-  ScrollView scroll=new ScrollView(activity);rows=column();scroll.addView(rows);panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+  TextView hint=LibraryStyle.text(activity,"编辑可排序或批量移出 · 下滑顶部收起",13,false);hint.setPadding(0,dp(12),0,dp(8));panel.addView(hint);
+  ScrollView scroll=new ScrollView(activity);viewport=scroll;rows=column();scroll.addView(rows);panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
   LinearLayout footer = new LinearLayout(activity);
   footer.setPadding(0, dp(8), 0, 0);
   Button add = GlassStyle.button(activity,"添加到列表",14,GlassStyle.Material.PRIMARY);
@@ -83,6 +96,18 @@ public final class QueuePanel {
  private void chooseMode(){new AlertDialog.Builder(activity).setTitle("播放模式").setSingleChoiceItems(PlaybackOrder.LABELS,queue.order.mode(),(d,which)->{queue.setMode(which);changed.run();render();d.dismiss();}).setNegativeButton("返回",null).show();}
  private void render(){
   index=queue.order.index();orderMode=queue.order.mode();displayed=queue.order.items();pending=queue.order.nextUp();mode.setText("播放模式："+PlaybackOrder.LABELS[orderMode]+"  ▾");rows.removeAllViews();
+  if(editing){
+   Button multi=button("批量移出 / 清空");rows.addView(multi);multi.setOnClickListener(v->{
+    List<MediaRef> snapshot=new ArrayList<>(pending);int n=snapshot.size();snapshot.addAll(displayed);
+    String[] titles=snapshot.stream().map(MediaRef::title).toArray(String[]::new);
+    boolean[] flags=new boolean[titles.length];
+    AlertDialog dlg=new AlertDialog.Builder(activity).setTitle("只移出队列，保留文件").setMultiChoiceItems(titles,flags,(d,i,on)->flags[i]=on)
+     .setPositiveButton("移出所选",(d,w)->{if(!queue.order.items().equals(snapshot.subList(n,snapshot.size()))||!queue.order.nextUp().equals(snapshot.subList(0,n)))return;
+      for(int j=flags.length-1;j>=0;j--)if(flags[j]){if(j<n)queue.order.removeNextUp(j);else queue.order.remove(j-n);}changed.run();render();})
+     .setNeutralButton("全选",null).setNegativeButton("取消",null).show();
+    dlg.getButton(-3).setOnClickListener(b->{for(int j=0;j<flags.length;j++){flags[j]=true;dlg.getListView().setItemChecked(j,true);}});
+   });
+  }
   if(!pending.isEmpty()){label("优先下一首 · "+pending.size()+"项");for(int i=0;i<pending.size();i++)card(pending.get(i),i,pending.size(),true);}
   label("当前队列 · "+displayed.size()+"项");
   if(displayed.isEmpty()){TextView empty=LibraryStyle.text(activity,"列表为空，点下方的「添加到列表」。",15,false);empty.setPadding(dp(16),dp(24),dp(16),dp(24));LibraryStyle.card(empty,false);LibraryStyle.addCard(rows,empty);}
@@ -90,7 +115,7 @@ public final class QueuePanel {
  }
  private void card(MediaRef item,int position,int size,boolean priority){
   LinearLayout card=column();card.setPadding(dp(12),dp(12),dp(12),dp(8));LibraryStyle.card(card,!priority && position==index);
-  LinearLayout top=new LinearLayout(activity);top.setGravity(Gravity.CENTER_VERTICAL);top.addView(LibraryStyle.badge(activity,item.online()?item.platform():item.video()?"video":"music",LibraryStyle.ACCENT),new LinearLayout.LayoutParams(dp(44),dp(44)));
+  LinearLayout top=new LinearLayout(activity);top.setGravity(Gravity.CENTER_VERTICAL);top.addView(Covers.thumb(activity,item),new LinearLayout.LayoutParams(dp(44),dp(44)));
   LinearLayout labels=column();labels.setPadding(dp(12),0,0,0);TextView name=LibraryStyle.text(activity,item.title(),16,true);name.setMaxLines(2);name.setEllipsize(android.text.TextUtils.TruncateAt.END);labels.addView(name);TextView detail=LibraryStyle.text(activity,(!priority && position==index?"正在播放 · ":priority?"待播 · ":(position+1)+" · ")+LibraryStyle.type(item),12,false);detail.setPadding(0,dp(7),0,0);labels.addView(detail);top.addView(labels,new LinearLayout.LayoutParams(0,-2,1));card.addView(top);
   if(!priority)card.setOnClickListener(v->{int selected=locate(queue.order.items(),item,position);if(selected>=0){queue.select(selected);changed.run();}render();});
   LinearLayout controls=new LinearLayout(activity);controls.setGravity(Gravity.END);Button up=button("↑ 上移"),down=button("↓ 下移");up.setEnabled(position>0);down.setEnabled(position<size-1);up.setAlpha(position>0?1:.35f);down.setAlpha(position<size-1?1:.35f);
@@ -101,7 +126,15 @@ public final class QueuePanel {
   controls.addView(remove,new LinearLayout.LayoutParams(0,dp(48),1));
   controls.addView(up,new LinearLayout.LayoutParams(0,dp(48),1));
   controls.addView(down,new LinearLayout.LayoutParams(0,dp(48),1));
-  card.addView(controls);
+  if(editing)card.addView(controls);
+  else if(!priority && position==index){name.setTextColor(GlassStyle.ACCENT);viewport.post(()->viewport.scrollTo(0,Math.max(0,card.getTop()-dp(55))));}
+  if(editing){
+   card.setOnLongClickListener(v->v.startDragAndDrop(android.content.ClipData.newPlainText("位置","排序"),new android.view.View.DragShadowBuilder(v),new int[]{position,priority?1:0},0));
+   card.setOnDragListener((v,e)->{
+    if(!(e.getLocalState() instanceof int[] f)||f[1]!=(priority?1:0))return false;
+    if(e.getAction()==android.view.DragEvent.ACTION_DROP&&f[0]!=position){if(priority)queue.order.moveNextUp(f[0],position);else queue.order.move(f[0],position);changed.run();render();}return true;
+   });
+  }
   up.setOnClickListener(v->move(item,position,-1,priority));down.setOnClickListener(v->move(item,position,1,priority));LibraryStyle.addCard(rows,card);
  }
  private void remove(MediaRef item, int hint, boolean priority) {

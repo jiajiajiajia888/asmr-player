@@ -13,7 +13,13 @@ public final class BinauralOrbit {
     public void render(long frame,SoundEngine.Settings settings,float[] output){
         if(settings.alternating()){float mono=settings.copyMode()==1?leftHistory[write]:settings.copyMode()==2?rightHistory[write]:centerHistory[write];if(settings.copyMode()==4){if(alternateAutoFrame!=frame){alternateAutoFrame=frame;alternateAutoMono=alternateAutoCenter.process(autoLeftHistory[write],autoRightHistory[write]);}mono=alternateAutoMono;}LeftRightAlternation.process(mono,frame,rate,settings.alternateSeconds(),output);return;}
         float[] sourceL=settings.copyMode()==3?centerHistory:settings.copyMode()==4?autoLeftHistory:leftHistory,sourceR=settings.copyMode()==3?centerHistory:settings.copyMode()==4?autoRightHistory:rightHistory;
-        if(!settings.surround()){SoundEngine.process(sourceL[write],sourceR[write],frame,rate,settings,output);room.apply(settings,output);return;}
+        if(!settings.surround()){
+        float l=sourceL[write],r=sourceR[write];
+        if(settings.moving()&&settings.copyMode()==0){
+            float balance=(float)Math.min(1,settings.width()/3);
+            l+=(centerHistory[write]-l)*balance;r+=(centerHistory[write]-r)*balance;
+        }
+        SoundEngine.process(l,r,frame,rate,settings,output);room.apply(settings,output);return;}
         KernelCache cache;if(settings.equals(first.settings))cache=first;else if(settings.equals(second.settings))cache=second;else{cache=first.used<=second.used?first:second;cache.settings=settings;cache.frame=Long.MIN_VALUE;}cache.used=++uses;float[][] kernels=cache.kernels;
         if(cache.frame==Long.MIN_VALUE || frame-cache.frame>=32 || frame<cache.frame){double heading=-90+360*(frame/(double)rate)/settings.seconds();double separation=(settings.copyMode()==0 || settings.copyMode()==4)?20:0;fill(kernels[0],heading-separation,0);fill(kernels[1],heading-separation,1);fill(kernels[2],heading+separation,0);fill(kernels[3],heading+separation,1);cache.frame=frame;}
         float l=0,r=0;int index=write;

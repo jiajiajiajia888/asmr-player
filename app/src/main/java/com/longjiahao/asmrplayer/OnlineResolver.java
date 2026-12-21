@@ -8,6 +8,7 @@ import java.util.regex.*;
 /** Public metadata/pages only. No login, signature bypass or paid-content bypass. */
 public final class OnlineResolver {
     private static final String SOURCE_ID = "cc8ab8644defc1e70914dca56e9ee780";
+ String picture="";int duration;
  public OnlineResolver(){}
  public OnlineResolver(android.content.Context context){}
  public static final String UA="Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36";
@@ -22,7 +23,7 @@ public final class OnlineResolver {
  private Result bili(OnlineLibrary.Entry e,boolean mediaRequired,java.util.List<String> audio)throws Exception{
   String page=expand(OnlineLink.parse(e.url()).url());String identity;Matcher bv=Pattern.compile("BV[0-9A-Za-z]{10}").matcher(page);Matcher av=Pattern.compile("/av(\\d+)").matcher(page);
   if(bv.find())identity="bvid="+bv.group();else if(av.find())identity="aid="+av.group(1);else throw new IOException("暂不支持这个B站链接，请分享普通视频页面");
-  JSONObject view=json("https://api.bilibili.com/x/web-interface/view?"+identity,"https://www.bilibili.com/");JSONObject data=success(view);String title=data.getString("title");long cid=data.getLong("cid");int part=1;Matcher pm=Pattern.compile("[?&]p=(\\d+)").matcher(page);if(pm.find())part=Integer.parseInt(pm.group(1));JSONArray pages=data.optJSONArray("pages");if(part>1){if(pages==null || part>pages.length())throw new IOException("视频分P不存在");JSONObject item=pages.getJSONObject(part-1);cid=item.getLong("cid");title+=" · "+item.optString("part","第"+part+"P");}
+  JSONObject view=json("https://api.bilibili.com/x/web-interface/view?"+identity,"https://www.bilibili.com/");JSONObject data=success(view);picture=data.optString("pic");duration=data.optInt("duration");String title=data.getString("title");long cid=data.getLong("cid");int part=1;Matcher pm=Pattern.compile("[?&]p=(\\d+)").matcher(page);if(pm.find())part=Integer.parseInt(pm.group(1));JSONArray pages=data.optJSONArray("pages");if(part>1){if(pages==null || part>pages.length())throw new IOException("视频分P不存在");JSONObject item=pages.getJSONObject(part-1);cid=item.getLong("cid");title+=" · "+item.optString("part","第"+part+"P");}
   String canonical="https://www.bilibili.com/video/"+(identity.startsWith("bvid=")?identity.substring(5):"av"+identity.substring(4))+(part>1?"/?p="+part:"/");
   if(!mediaRequired)return new Result(canonical,title,"bili",null,"https://www.bilibili.com/");
   if(audio!=null){

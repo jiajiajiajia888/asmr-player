@@ -44,12 +44,15 @@ public final class PlaybackService extends MediaSessionService {
         player.setWakeMode(C.WAKE_MODE_NETWORK);onlineUrl=link;sourceUri=link;sourceName=title;player.setMediaSource(new androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(data).createMediaSource(item),Math.max(0,position));player.prepare();player.play();
     }
     private MediaSession session;
+    private long elapsed,started=-1;
+    private boolean firstPlay=true;
+    private long playedTime(){return elapsed+(started<0?0:SystemClock.elapsedRealtime()-started);}
     private final SleepDeadline timer=new SleepDeadline();
     public boolean timerFinished;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Runnable tick=new Runnable(){public void run(){
-        if(timer.expired(SystemClock.elapsedRealtime())){timer.cancel();timerFinished=true;if(queue!=null)queue.cancelResolve();player.pause();}
-        if(timer.active())handler.postDelayed(this,Math.min(1000,Math.max(1,timer.remaining(SystemClock.elapsedRealtime()))));
+        if(timer.expired(playedTime())){timer.cancel();firstPlay=true;timerFinished=true;if(queue!=null)queue.cancelResolve();player.pause();}
+        if(timer.active()&&started>=0)handler.postDelayed(this,Math.min(1000,Math.max(1,timer.remaining(playedTime()))));
     }};
     @Override public void onCreate(){
         super.onCreate();
@@ -70,7 +73,7 @@ public final class PlaybackService extends MediaSessionService {
                 .build();
         // Bounded tolerance avoids decoding an entire distant GOP for an exact seek.
         player.setSeekParameters(new androidx.media3.exoplayer.SeekParameters(PlaybackTuning.SEEK_TOLERANCE_US,PlaybackTuning.SEEK_TOLERANCE_US));
-        player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),true);
+        player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),false);
         player.setHandleAudioBecomingNoisy(true);player.setWakeMode(C.WAKE_MODE_LOCAL);
         queue=new QueuePlayer(this);
         player.addListener(new androidx.media3.common.Player.Listener(){@Override public void onPlayWhenReadyChanged(boolean ready,int reason){if(ready)checkTimer();}});
@@ -93,18 +96,30 @@ public final class PlaybackService extends MediaSessionService {
                 .setMediaButtonPreferences(List.of(back, forward))
                 .build();
         addSession(session);
+        player.addListener(new androidx.media3.common.Player.Listener(){
+          @Override public void onIsPlayingChanged(boolean playing){
+           if(playing){
+            if(started<0)started=SystemClock.elapsedRealtime();
+            if(firstPlay && !timer.active() && getSharedPreferences("sleep",0).getBoolean("auto",true))setTimer(30);
+            firstPlay=false;handler.removeCallbacks(tick);handler.post(tick);
+            onUpdateNotification(session,true);
+           }else{
+            elapsed=playedTime();started=-1;checkTimer();
+           }
+          }
+        });
     }
     MediaMetadata mediaTitle(String title) {
-        return new MediaMetadata.Builder()
+        return new MediaMetadata.Builder().setArtist("ASMR播放器")
                 .setTitle(title == null || title.isBlank() ? getText(R.string.playback_untitled) : title)
                 .build();
     }
     @Override public MediaSession onGetSession(MediaSession.ControllerInfo info){return session;}
     @Override public IBinder onBind(Intent intent){return intent!=null && LOCAL_BIND.equals(intent.getAction())?binder:super.onBind(intent);}
-    public void setTimer(double minutes){timer.set(SystemClock.elapsedRealtime(),minutes);timerFinished=false;handler.removeCallbacks(tick);handler.post(tick);}
-    public void cancelTimer(){timer.cancel();timerFinished=false;handler.removeCallbacks(tick);}
-    public long timerRemaining(){return timer.remaining(SystemClock.elapsedRealtime());}
+    public void setTimer(double minutes){timer.set(playedTime(),minutes);timerFinished=false;handler.removeCallbacks(tick);handler.post(tick);}
+    public void cancelTimer(){firstPlay=false;timer.cancel();timerFinished=false;handler.removeCallbacks(tick);}
+    public long timerRemaining(){return timer.remaining(playedTime());}
     public boolean timerActive(){return timer.active();}
-    public void checkTimer(){if(timer.expired(SystemClock.elapsedRealtime()))tick.run();}
+    public void checkTimer(){if(timer.expired(playedTime()))tick.run();}
     @Override public void onDestroy(){handler.removeCallbacksAndMessages(null);if(queue!=null)queue.close();if(session!=null){removeSession(session);session.release();}if(player!=null)player.release();super.onDestroy();}
 }

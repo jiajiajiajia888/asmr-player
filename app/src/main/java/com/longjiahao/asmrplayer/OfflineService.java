@@ -149,7 +149,7 @@ public final class OfflineService extends Service {
    byte[] buf=new byte[131072];
    for(int n;(n=in.read(buf))!=-1;)out.write(buf,0,n);
   }catch(Exception e){DocumentsContract.deleteDocument(cr,dest);throw e;}finally{writing=null;}
-  remove(this,j);
+  prefs(this).edit().putString("cover:"+dest,j.link).apply();remove(this,j);
  }
 }
 

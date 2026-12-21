@@ -148,7 +148,7 @@ final class Downloads {
   rows.removeAllViews();batch.setVisibility(View.VISIBLE);batch.setText("管理 · "+files.size()+" 项");
   if(files.isEmpty())rows.addView(label("暂无已下载的"+(video?"视频":"音频"),15));
   for(int i=0;i<files.size();i++){
-   int index=i;MediaRef item=files.get(i);var row=card(item.title());
+   int index=i;MediaRef item=files.get(i);var row=card(item.title());row.addView(Covers.thumb(a,item),0,new LinearLayout.LayoutParams(-1,dp(116)));if(item.video())row.setOnLongClickListener(v->{Covers.preview(a,item);return true;});
    var line=new LinearLayout(a);line.setGravity(Gravity.CENTER_VERTICAL);
    line.addView(label(size(sizes.get(item.uri())),13),weight());
    var more=LibraryStyle.more(a,item.title());line.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));

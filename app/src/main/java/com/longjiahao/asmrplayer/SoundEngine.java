@@ -2,7 +2,8 @@ package com.longjiahao.asmrplayer;
 
 /** Pure sample-domain processing, shared by playback and export. */
 public final class SoundEngine {
-    public record Settings(int copyMode, boolean moving, double seconds, double width, boolean surround,double autoThresholdDb,double distance,boolean alternating,double alternateSeconds) {
+    public record Settings(int copyMode, boolean moving, double seconds, double width, boolean surround,double autoThresholdDb,double distance,boolean alternating,double alternateSeconds,int delayMs) {
+        public Settings(int c,boolean m,double s,double w,boolean h,double t,double d,boolean a,double x){this(c,m,s,w,h,t,d,a,x,0);}
         public Settings(int copyMode,boolean moving,double seconds,double width,boolean surround,double autoThresholdDb,double distance){this(copyMode,moving,seconds,width,surround,autoThresholdDb,distance,false,.2);}
         public Settings(int copyMode,boolean moving,double seconds,double width,boolean surround,double autoThresholdDb){this(copyMode,moving,seconds,width,surround,autoThresholdDb,0);}
         public Settings(int copyMode,boolean moving,double seconds,double width,boolean surround){this(copyMode,moving,seconds,width,surround,-30);}
@@ -20,7 +21,12 @@ public final class SoundEngine {
         else if(settings.copyMode()==3)left=right=(left+right)*0.5f;
         if(settings.moving()) {
             double phase=2*Math.PI*(frame/(double)rate)/settings.seconds();
-            double pan=Math.max(-1,Math.min(1,-Math.cos(phase)*settings.width()));
+            double x=-Math.cos(phase);
+            double span=settings.width()/3.0;
+            double pan=x*(1-.36*span*(1-x*x))*Math.sqrt(span);
+            float mono=(left+right)*.5f;
+            float mix=(float)span;
+            left+=(mono-left)*mix;right+=(mono-right)*mix;
             double angle=(pan+1)*Math.PI/4;
             left=left*(float)Math.cos(angle);right=right*(float)Math.sin(angle);
         }

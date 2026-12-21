@@ -9,7 +9,7 @@ import java.nio.ByteBuffer;
 public final class SoundProcessor extends BaseAudioProcessor {
     public volatile SoundEngine.Settings settings=SoundEngine.ORIGINAL;
     private long frames;
-    private BinauralOrbit orbit;
+    private BinauralOrbit orbit; private StereoDelay delay;
     private final float[] result=new float[2];
     private SoundEngine.Settings previous=SoundEngine.ORIGINAL;
     private int transition;
@@ -32,7 +32,9 @@ public final class SoundProcessor extends BaseAudioProcessor {
             if(channels>2){float total=left+right;for(int c=2;c<channels;c++)total+=sample(input);left=right=total/channels;}
             orbit.push(left,right,current.autoThresholdDb());orbit.render(frames,current,result);
             if(transition>0){orbit.render(frames,previous,oldResult);float t=1-transition/(float)fade;result[0]=oldResult[0]*(1-t)+result[0]*t;result[1]=oldResult[1]*(1-t)+result[1]*t;transition--;}
+            if(delay==null)delay=new StereoDelay(inputAudioFormat.sampleRate);delay.apply(result,current.delayMs());
             out.putShort((short)Math.max(-32768,Math.min(32767,Math.round(result[0]*32768))));
+            if(delay==null)delay=new StereoDelay(inputAudioFormat.sampleRate);delay.apply(result,current.delayMs());
             out.putShort((short)Math.max(-32768,Math.min(32767,Math.round(result[1]*32768))));frames++;
         }
         if(transition==0)previous=current;
@@ -45,5 +47,5 @@ public final class SoundProcessor extends BaseAudioProcessor {
         case C.ENCODING_PCM_8BIT -> ((input.get()&255)-128)/128f;
         default -> input.getShort()/32768f;
     };}
-    @Override protected void onFlush(){frames=0;previous=settings;transition=0;if(inputAudioFormat.sampleRate>0)orbit=new BinauralOrbit(inputAudioFormat.sampleRate);}
+    @Override protected void onFlush(){delay=null;frames=0;previous=settings;transition=0;if(inputAudioFormat.sampleRate>0)orbit=new BinauralOrbit(inputAudioFormat.sampleRate);}
 }

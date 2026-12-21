@@ -37,7 +37,14 @@ final class SleepTimerSheet extends Dialog {
         TextView title = LibraryStyle.text(activity, "定时停止", 22, true);
         LibraryStyle.sectionHeading(title);
         panel.addView(title);
-        add(panel, LibraryStyle.text(activity, "倒计时结束后自动暂停播放。", 14, false), 8);
+        android.widget.Switch auto=new android.widget.Switch(getContext());
+        var pref=getContext().getSharedPreferences("sleep",0);
+        auto.setText("开始播放时自动计时 30 分钟");
+        auto.setTextColor(GlassStyle.TEXT);auto.setMinHeight(dp(48));
+        auto.setChecked(pref.getBoolean("auto",true));
+        auto.setOnCheckedChangeListener((b,on)->pref.edit().putBoolean("auto",on).apply());
+        panel.addView(auto);
+        add(panel, LibraryStyle.text(activity, "仅累计实际播放时间，暂停和缓冲时停止计时。", 14, false), 8);
         countdown = LibraryStyle.text(activity, "", 18, true);
         countdown.setTextColor(LibraryStyle.ACCENT);
         add(panel, countdown, 12);

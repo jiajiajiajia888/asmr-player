@@ -60,7 +60,7 @@ public final class CollectionsPanel {
         for(int i=0;i<chosen.items().size();i++){
             final int index=i;MediaRef item=chosen.items().get(i);
             LinearLayout row=new LinearLayout(activity);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(12),dp(14),dp(4),dp(14));LibraryStyle.card(row,false);
-            row.addView(LibraryStyle.badge(activity,item.online()?item.platform():item.video()?"video":"music",LibraryStyle.ACCENT),new LinearLayout.LayoutParams(dp(48),dp(48)));
+            row.addView(Covers.thumb(activity,item),new LinearLayout.LayoutParams(dp(48),dp(48)));
             LinearLayout labels=column();labels.setPadding(dp(12),0,dp(4),0);TextView name=LibraryStyle.text(activity,item.title(),16,true);name.setMaxLines(2);name.setEllipsize(android.text.TextUtils.TruncateAt.END);labels.addView(name);
             TextView detail=LibraryStyle.text(activity,LibraryStyle.type(item),12,false);detail.setPadding(0,dp(7),0,0);labels.addView(detail);row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
             row.addView(heart(item),new LinearLayout.LayoutParams(dp(48),dp(48)));Button more=LibraryStyle.more(activity,item.title());row.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));
