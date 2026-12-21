@@ -18,6 +18,7 @@ public final class CollectionsPanel {
     private void updateHeart(Button b,MediaRef item){boolean filled=library.favorite(item.uri());((CenteredIconButton)b).setIcon(filled?"heartFilled":"heart",filled?GlassStyle.DESTRUCTIVE:GlassStyle.MUTED,dp(22));b.setContentDescription((filled?"取消收藏 ":"收藏 ")+item.title());}
     public void addTo(MediaRef item){List<CollectionLibrary.Collection> lists=library.lists();String[] names=new String[lists.size()+1];for(int i=0;i<lists.size();i++)names[i]=lists.get(i).name();names[lists.size()]="新建清单";new AlertDialog.Builder(activity).setTitle("加入清单").setItems(names,(d,which)->{if(which==lists.size())nameDialog("新建清单","",name->{String id=library.create(name);library.add(id,item);render();host.changed();});else{library.add(lists.get(which).id(),item);render();host.changed();}}).setNegativeButton("返回",null).show();}
     public void information(MediaRef item){TextView address=LibraryStyle.text(activity,(item.online()?"在线分享地址：\n":"源文件地址：\n")+item.uri(),14,false);address.setTextIsSelectable(true);address.setPadding(dp(24),dp(16),dp(24),dp(16));new AlertDialog.Builder(activity).setTitle(item.title()).setView(address).setNeutralButton("复制地址",(d,w)->{android.content.ClipboardManager clipboard=(android.content.ClipboardManager)activity.getSystemService(android.content.Context.CLIPBOARD_SERVICE);clipboard.setPrimaryClip(android.content.ClipData.newPlainText("源地址",item.uri()));}).setPositiveButton("返回",null).show();}
+    void renamed(String old,MediaRef item){library.renamed(old,item);render();}
     public void render(){
         if(root==null)return;
         root.removeAllViews();
@@ -65,7 +66,7 @@ public final class CollectionsPanel {
             TextView detail=LibraryStyle.text(activity,LibraryStyle.type(item),12,false);detail.setPadding(0,dp(7),0,0);labels.addView(detail);row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
             row.addView(heart(item),new LinearLayout.LayoutParams(dp(48),dp(48)));Button more=LibraryStyle.more(activity,item.title());row.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));
             row.setOnClickListener(v->{if(item.playable())host.play(chosen.items(),index);else android.widget.Toast.makeText(activity,"1.7已移除抖音链接功能",android.widget.Toast.LENGTH_SHORT).show();});
-            more.setOnClickListener(v->new AlertDialog.Builder(activity).setTitle(item.title()).setItems(new String[]{"加入清单","信息","下一首播放","移出此清单"},(d,which)->{if(which==0)addTo(item);else if(which==1)information(item);else if(which==2)host.next(item);else{library.remove(chosen.id(),item.uri());render();host.changed();}}).setNegativeButton("返回",null).show());
+            more.setOnClickListener(v->new AlertDialog.Builder(activity).setTitle(item.title()).setItems(new String[]{"加入清单","信息","下一首播放","移出此清单","在播放器 A 播放","在播放器 B 播放"},(d,which)->{if(which>=4){((MainActivity)activity).assignMix(item,which==5);return;}if(which==0)addTo(item);else if(which==1)information(item);else if(which==2)host.next(item);else{library.remove(chosen.id(),item.uri());render();host.changed();}}).setNegativeButton("返回",null).show());
             LibraryStyle.addCard(root,row);
         }
     }

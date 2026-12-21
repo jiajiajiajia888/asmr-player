@@ -24,6 +24,9 @@ public final class MediaLibrary {
         String key=uri.toString();for(int i=0;i<entries.size();i++)if(entries.get(i).uri().equals(key)){entries.set(i,new Entry(key,name,video));save();return;}
         entries.add(new Entry(key,name,video));save();
     }
+    void renamed(String old,Entry entry){
+        for(int i=0;i<entries.size();i++)if(entries.get(i).uri().equals(old)){entries.set(i,entry);save();return;}
+    }
     public void remove(String uri){entries.removeIf(e->e.uri().equals(uri));save();}
     private void save(){
         JSONArray data=new JSONArray();for(Entry e:entries){JSONObject row=new JSONObject();try{row.put("uri",e.uri());row.put("name",e.name());row.put("video",e.video());data.put(row);}catch(Exception error){throw new IllegalStateException("列表记录失败",error);}}

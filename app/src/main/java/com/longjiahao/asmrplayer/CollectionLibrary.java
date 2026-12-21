@@ -17,6 +17,10 @@ public final class CollectionLibrary {
     }
     public List<Collection> lists(){List<Collection> result=new ArrayList<>();for(Collection c:lists.values())result.add(new Collection(c.id(),c.name(),new ArrayList<>(c.items())));return result;}
     public Collection get(String id){Collection c=lists.get(id);return c==null?null:new Collection(c.id(),c.name(),new ArrayList<>(c.items()));}
+    void renamed(String old,MediaRef item){
+        for(Collection c:lists.values())c.items().replaceAll(m->old.equals(m.uri())?item:m);
+        save();
+    }
     public boolean favorite(String uri){return lists.get(FAVORITES).items().stream().anyMatch(t->t.uri().equals(uri));}
     public void toggleFavorite(MediaRef track){if(favorite(track.uri()))remove(FAVORITES,track.uri());else add(FAVORITES,track);}
     public String create(String name){String clean=name.trim();if(clean.isEmpty())throw new IllegalArgumentException("请输入清单名称");String id=UUID.randomUUID().toString();lists.put(id,new Collection(id,clean,new ArrayList<>()));save();return id;}

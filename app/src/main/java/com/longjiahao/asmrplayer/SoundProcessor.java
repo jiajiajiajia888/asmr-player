@@ -8,7 +8,7 @@ import java.nio.ByteBuffer;
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 public final class SoundProcessor extends BaseAudioProcessor {
     public volatile SoundEngine.Settings settings=SoundEngine.ORIGINAL;
-    private long frames;
+    volatile int percent=100;private final Level level=new Level();private long frames;
     private BinauralOrbit orbit; private StereoDelay delay;
     private final float[] result=new float[2];
     private SoundEngine.Settings previous=SoundEngine.ORIGINAL;
@@ -32,9 +32,8 @@ public final class SoundProcessor extends BaseAudioProcessor {
             if(channels>2){float total=left+right;for(int c=2;c<channels;c++)total+=sample(input);left=right=total/channels;}
             orbit.push(left,right,current.autoThresholdDb());orbit.render(frames,current,result);
             if(transition>0){orbit.render(frames,previous,oldResult);float t=1-transition/(float)fade;result[0]=oldResult[0]*(1-t)+result[0]*t;result[1]=oldResult[1]*(1-t)+result[1]*t;transition--;}
-            if(delay==null)delay=new StereoDelay(inputAudioFormat.sampleRate);delay.apply(result,current.delayMs());
+            if(delay==null)delay=new StereoDelay(inputAudioFormat.sampleRate);delay.apply(result,current.delayMs());level.apply(result,percent,inputAudioFormat.sampleRate);
             out.putShort((short)Math.max(-32768,Math.min(32767,Math.round(result[0]*32768))));
-            if(delay==null)delay=new StereoDelay(inputAudioFormat.sampleRate);delay.apply(result,current.delayMs());
             out.putShort((short)Math.max(-32768,Math.min(32767,Math.round(result[1]*32768))));frames++;
         }
         if(transition==0)previous=current;

@@ -16,15 +16,33 @@ public final class OnlinePanel {
  private final Activity activity;private final Host host;private final OnlineLibrary library;private final Handler main=new Handler(Looper.getMainLooper());private final ExecutorService network=Executors.newFixedThreadPool(2);
  private AlertDialog resolvingDialog;private Future<?> resolvingTask;private LinearLayout rows;private int generation;private boolean destroyed;
  public OnlinePanel(Activity activity,Host host){this.activity=activity;this.host=host;library=new OnlineLibrary(activity);}
- public View createView(){ScrollView scroll=new ScrollView(activity);rows=column();rows.setPadding(dp(18),dp(16),dp(18),dp(20));scroll.addView(rows);render();return scroll;}
- private void render(){if(rows==null)return;rows.removeAllViews();LinearLayout heading=new LinearLayout(activity);heading.setGravity(Gravity.CENTER_VERTICAL);heading.addView(text("在线",25,true),new LinearLayout.LayoutParams(0,-2,1));Button add=button("添加链接");heading.addView(add);add.setOnClickListener(v->paste());rows.addView(heading);
+ public View createView(){ScrollView scroll=new ScrollView(activity);rows=column();rows.setPadding(dp(3),dp(4),dp(3),dp(20));scroll.addView(rows);render();return scroll;}
+ private void render(){if(rows==null)return;rows.removeAllViews();LinearLayout heading=new LinearLayout(activity);heading.setGravity(Gravity.CENTER_VERTICAL);Downloads dl=((MainActivity)activity).downloads;heading.addView(text(dl!=null&&dl.tab==1?"未下载":"全部",16,true),new LinearLayout.LayoutParams(0,-2,1));rows.addView(heading);
   Button backup=button("备份与恢复");
   backup.setOnClickListener(v->new AlertDialog.Builder(activity).setTitle("在线列表")
     .setItems(new String[]{"导出 B 站链接与名称","合并备份，保留已有名称"},(d,i)->pickBackup(i==0))
     .setNegativeButton("取消",null).show());
-  rows.addView(backup);rows.addView(text("仅支持B站链接；保存链接不保存完整视频",13,false));
-  if(library.list().isEmpty()){rows.addView(LibraryStyle.empty(activity,"online","还没有保存在线链接","可从B站分享，也可添加B站链接。"));}
-  Covers.toggle(activity,heading,"online",this::render);int number=0;for(OnlineLibrary.Entry entry:library.list()){LinearLayout row=new LinearLayout(activity);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(12),dp(16),dp(4),dp(16));LibraryStyle.card(row,false);ImageView platform=new ImageView(activity);UiIcon icon=new UiIcon(entry.platform(),GlassStyle.TEXT);platform.setImageDrawable(icon);platform.setContentDescription(entry.platform().equals("bili")?"B站":"抖音");row.addView(platform,new LinearLayout.LayoutParams(dp(38),dp(38)));TextView title=text(entry.title()+(entry.platform().equals("bili")?"":" · 不再支持"),16,true);title.setMaxLines(2);title.setPadding(dp(12),0,dp(4),0);row.addView(title,new LinearLayout.LayoutParams(0,-2,1));row.addView(host.heart(entry),new LinearLayout.LayoutParams(dp(48),dp(48)));Button more=LibraryStyle.more(activity,entry.title());more.setContentDescription(entry.title()+"操作");row.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));row.setOnClickListener(v->start(entry,PLAY,false,true,0));more.setOnClickListener(v->{if(!entry.platform().equals("bili")){legacyMenu(entry);return;}new AlertDialog.Builder(activity).setTitle(entry.title()).setItems(new String[]{"在线播放","下载","重命名","在原平台打开","移出在线列表","加入清单","信息","下一首播放"},(d,which)->{if(which==0)start(entry,PLAY,false,true,0);else if(which==1)start(entry,DOWNLOAD,false,true,0);else if(which==2)rename(entry);else if(which==3)openOriginal(entry.url());else if(which==4){library.remove(entry.url());render();}else if(which==5)host.addTo(entry);else if(which==6)host.information(entry);else host.next(entry);}).setNegativeButton("返回",null).show();});Covers.add(activity,rows,row,platform,MediaRef.online(entry),"online",number++);}
+  heading.addView(backup);
+  Covers.toggle(activity,heading,"online",this::render);int number=0;for(OnlineLibrary.Entry entry:library.list()){
+   if(dl==null||dl.tab==1&&!dl.missing(entry))continue;
+   MediaRef movie=dl.file(entry,true),audio=dl.file(entry,false);
+   LinearLayout row=new LinearLayout(activity);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(12),dp(16),dp(4),dp(16));LibraryStyle.card(row,false);ImageView platform=new ImageView(activity);UiIcon icon=new UiIcon(entry.platform(),GlassStyle.TEXT);platform.setImageDrawable(icon);platform.setContentDescription(entry.platform().equals("bili")?"B站":"抖音");row.addView(platform,new LinearLayout.LayoutParams(dp(38),dp(38)));TextView title=text(entry.title()+(entry.platform().equals("bili")?"":" · 不再支持"),16,true);title.setMaxLines(2);title.setPadding(dp(12),0,dp(4),0);row.addView(title,new LinearLayout.LayoutParams(0,-2,1));row.addView(host.heart(entry),new LinearLayout.LayoutParams(dp(48),dp(48)));Button more=LibraryStyle.more(activity,entry.title());more.setContentDescription(entry.title()+"操作");row.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));row.setOnClickListener(v->{if(movie!=null||audio!=null)dl.play(movie!=null?movie:audio);else if(dl.a.mix.s!=null&&dl.a.mix.s.dual)dl.a.startQueue(java.util.Collections.singletonList(MediaRef.online(entry)),0);else {dl.a.remember(MediaRef.online(entry));start(entry,PLAY,false,true,0);}});more.setOnClickListener(v->{if(!entry.platform().equals("bili")){legacyMenu(entry);return;}new AlertDialog.Builder(activity).setTitle(entry.title()).setItems(new String[]{"在线播放","下载","重命名","在原平台打开","移出在线列表","加入清单","信息","下一首播放","在播放器 A 播放","在播放器 B 播放"},(d,which)->{if(which>=8){((MainActivity)activity).assignMix(movie!=null?movie:audio!=null?audio:MediaRef.online(entry),which==9);return;}if(which==0)start(entry,PLAY,false,true,0);else if(which==1)start(entry,DOWNLOAD,false,true,0);else if(which==2)rename(entry);else if(which==3)openOriginal(entry.url());else if(which==4){library.remove(entry.url());render();}else if(which==5)host.addTo(entry);else if(which==6)host.information(entry);else host.next(entry);}).setNegativeButton("返回",null).show();});
+   if(entry.platform().equals("bili")){
+    LinearLayout actions=new LinearLayout(activity);row.removeView(more);
+    View heart=row.getChildAt(2);row.removeView(heart);
+    for(View action:new View[]{dl.arrow(entry,false),dl.arrow(entry,true),heart,more})actions.addView(action,new LinearLayout.LayoutParams(0,dp(44),1));
+    if(Covers.grid(activity,"online"))row.addView(actions,new LinearLayout.LayoutParams(-1,dp(44)));
+    else{LinearLayout labels=column();row.removeView(title);labels.addView(title,new LinearLayout.LayoutParams(-1,-2));labels.addView(actions);row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));}
+   }
+   Covers.add(activity,rows,row,platform,movie==null?MediaRef.online(entry):movie,"online",number++);}
+  if(dl!=null&&dl.tab==0)for(MediaRef item:dl.extra){
+   LinearLayout row=new LinearLayout(activity);row.setGravity(Gravity.CENTER_VERTICAL);LibraryStyle.card(row,false);
+   ImageView art=LibraryStyle.badge(activity,item.video()?"video":"music",GlassStyle.ACCENT);row.addView(art);
+   TextView title=text(item.title(),14,true);title.setMaxLines(2);row.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+   Button more=LibraryStyle.more(activity,item.title());more.setOnClickListener(v->dl.actions(java.util.Collections.singletonList(item)));row.addView(more,new LinearLayout.LayoutParams(dp(44),dp(44)));
+   row.setOnClickListener(v->dl.play(item));Covers.add(activity,rows,row,art,item,"online",number++);
+  }
+  if(number==0&&dl!=null)rows.addView(LibraryStyle.empty(activity,"online",dl.tab==1?"没有未下载的链接":"还没有保存链接","点上方的添加链接导入 B 站视频。"));
  }
  public java.util.List<MediaRef> references(){java.util.List<MediaRef> result=new java.util.ArrayList<>();for(OnlineLibrary.Entry e:library.list())if(e.platform().equals("bili"))result.add(MediaRef.online(e));return result;}
  public void refreshLibrary(){render();}
@@ -63,7 +81,7 @@ public final class OnlinePanel {
   Window window=dialog.getWindow();
   if(window!=null)window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
  }
- private void paste(){
+ void paste(){
   LinearLayout panel=column();
   panel.setPadding(dp(22),dp(8),dp(22),dp(8));
   Button detect=button("识别剪贴板");

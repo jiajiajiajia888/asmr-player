@@ -53,7 +53,8 @@ public final class PlaybackOrder {
     }
     public void moveNextUp(int from,int to){List<MediaRef> pending=new ArrayList<>(nextUp);if(from<0 || to<0 || from>=pending.size() || to>=pending.size())throw new IllegalArgumentException("next index");pending.add(to,pending.remove(from));nextUp.clear();nextUp.addAll(pending);}
     public void enqueue(MediaRef track){nextUp.removeIf(t->t.uri().equals(track.uri()));nextUp.addLast(track);}
-    public void update(MediaRef track){for(int i=0;i<items.size();i++)if(items.get(i).uri().equals(track.uri()))items.set(i,track);List<MediaRef> pending=new ArrayList<>(nextUp);nextUp.clear();for(MediaRef item:pending)nextUp.addLast(item.uri().equals(track.uri())?track:item);}
+    public void update(MediaRef track){renamed(track.uri(),track);}
+    public void renamed(String old,MediaRef track){for(int i=0;i<items.size();i++)if(items.get(i).uri().equals(old))items.set(i,track);List<MediaRef> pending=new ArrayList<>(nextUp);nextUp.clear();for(MediaRef item:pending)nextUp.addLast(item.uri().equals(old)?track:item);}
     public MediaRef advance(boolean manual){
         if(!nextUp.isEmpty()){
             MediaRef track=nextUp.removeFirst();

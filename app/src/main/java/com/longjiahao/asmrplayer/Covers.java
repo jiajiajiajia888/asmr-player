@@ -25,7 +25,7 @@ final class Covers {
  static Bitmap load(Context c,MediaRef m)throws Exception{
   String k=m.uri();Bitmap b=cache.get(k);if(b!=null)return b;
   String link=m.online()?k:c.getSharedPreferences("offline-v1",0).getString("cover:"+k,null);
-  if(link!=null){
+  if(link!=null&&(!m.video()||m.online())){
    File file=new File(c.getCacheDir(),UUID.nameUUIDFromBytes(link.getBytes("UTF-8"))+".jpg");
    if(file.exists()){b=BitmapFactory.decodeFile(file.getPath());times.put(k,c.getSharedPreferences("covers",0).getString(link,""));}
    if(b==null){
@@ -100,38 +100,67 @@ final class Covers {
    else line=(LinearLayout)root.getChildAt(root.getChildCount()-1);
    var lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(a,3),0,dp(a,3),dp(a,9));line.addView(card,lp);
   }else{card.addView(box,0,new LinearLayout.LayoutParams(w,w*9/16));LibraryStyle.addCard(root,card);}
-  box.setOnClickListener(v->card.performClick());
-  box.setOnLongClickListener(v->{preview(a,m);return true;});
-  card.setOnLongClickListener(v->{preview(a,m);return true;});
+  if(m.video())attach(a,card,box,m);else box.setOnClickListener(v->card.performClick());
  }
- static void preview(Activity a,MediaRef m){
-  Dialog dialog=new Dialog(a,R.style.GlassDialog);
-  LinearLayout body=new LinearLayout(a);body.setOrientation(LinearLayout.VERTICAL);
-  TextureView video=new TextureView(a);body.addView(video,new LinearLayout.LayoutParams(-1,dp(a,210)));
-  TextView status=LibraryStyle.text(a,"静音预览 · 正在加载",14,false);status.setGravity(Gravity.CENTER);body.addView(status);
-  Button close=GlassStyle.button(a,"关闭预览",14,GlassStyle.Material.QUIET);body.addView(close);close.setOnClickListener(v->dialog.dismiss());
-  dialog.setContentView(body);dialog.show();AdaptiveDialogLayout.apply(a,dialog.getWindow(),580);
+ static Runnable current;
+ static void stop(){if(current!=null)current.run();}
+ static void attach(Activity a,View card,FrameLayout box,MediaRef m){
+  box.setOnClickListener(v->card.performClick());
+  View.OnLongClickListener trigger=v->{preview(a,m,box,card);return true;};
+  box.setOnLongClickListener(trigger);card.setOnLongClickListener(trigger);
+ }
+ static void preview(Activity a,MediaRef m,FrameLayout box,View card){
+  stop();
+  TextureView video=new TextureView(a);box.addView(video,new FrameLayout.LayoutParams(-1,-1));
+  TextView status=LibraryStyle.text(a,"静音预览 · 加载中",11,false);status.setGravity(Gravity.CENTER);status.setBackgroundColor(0xaa101318);
+  box.addView(status,new FrameLayout.LayoutParams(-1,dp(a,23),Gravity.BOTTOM));
   ExoPlayer p=new ExoPlayer.Builder(a).build();p.setVolume(0);p.setTrackSelectionParameters(p.getTrackSelectionParameters().buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,true).build());
   p.setVideoTextureView(video);p.setRepeatMode(Player.REPEAT_MODE_ONE);
-  dialog.setOnDismissListener(d->p.release());
+  class Active implements Runnable,View.OnAttachStateChangeListener,ViewTreeObserver.OnScrollChangedListener{
+   public void run(){
+    if(current!=this)return;
+    current=null;box.removeOnAttachStateChangeListener(this);
+    if(box.getViewTreeObserver().isAlive())box.getViewTreeObserver().removeOnScrollChangedListener(this);
+    p.release();box.removeView(video);box.removeView(status);
+   }
+   public void onScrollChanged(){if(!box.isShown()||!box.getGlobalVisibleRect(new Rect()))run();}
+   public void onViewAttachedToWindow(View v){}
+   public void onViewDetachedFromWindow(View v){run();}
+  }
+  Active active=new Active();current=active;
+  box.addOnAttachStateChangeListener(active);box.getViewTreeObserver().addOnScrollChangedListener(active);
   p.addListener(new Player.Listener(){
    public void onPlayerError(PlaybackException e){status.setText("预览加载失败");}
-   public void onVideoSizeChanged(VideoSize v){if(v.width>0)video.getLayoutParams().height=Math.min(dp(a,400),Math.max(dp(a,120),video.getWidth()*v.height/v.width));video.requestLayout();}
+   public void onVideoSizeChanged(VideoSize v){
+    if(v.width<=0||v.height<=0||box.getHeight()==0)return;
+    float scale=(float)v.width*box.getHeight()/(v.height*box.getWidth());
+    Matrix matrix=new Matrix();matrix.setScale(Math.max(1,scale),Math.max(1,1/scale),box.getWidth()/2f,box.getHeight()/2f);video.setTransform(matrix);
+   }
    public void onIsPlayingChanged(boolean playing){if(playing)status.setText("静音预览 · 左右滑动调整进度");}
   });
   video.setOnTouchListener(new View.OnTouchListener(){
-   float x;long start,target;
+   float x,y;long start,target;boolean dragging;
    public boolean onTouch(View v,MotionEvent e){
-    if(e.getAction()==0){x=e.getX();start=target=p.getCurrentPosition();}
-    if(e.getAction()==2&&p.isCurrentMediaItemSeekable()){target=SwipeSeek.target(start,e.getX()-x,v.getWidth(),p.getDuration());status.setText(clock(target)+" / "+clock(p.getDuration()));}
-    if(e.getAction()==1&&target!=start)p.seekTo(target);return true;
+    float dx=e.getX()-x;
+    switch(e.getActionMasked()){
+     case 0 -> {x=e.getX();y=e.getY();dragging=false;start=target=p.getCurrentPosition();}
+     case 2 -> {
+      if(Math.abs(dx)>dp(a,8)&&Math.abs(dx)>Math.abs(e.getY()-y)&&p.isCurrentMediaItemSeekable())dragging=true;
+      if(dragging){v.getParent().requestDisallowInterceptTouchEvent(true);target=SwipeSeek.target(start,dx,v.getWidth(),p.getDuration());status.setText(clock(target)+" / "+clock(p.getDuration()));}
+     }
+     case 1 -> {
+      if(dragging)p.seekTo(target);
+      else if(Math.abs(dx)<dp(a,8)&&Math.abs(e.getY()-y)<dp(a,8)){active.run();card.performClick();}
+     }
+    }
+    return true;
    }
   });
   if(!m.online()){p.setMediaItem(MediaItem.fromUri(m.uri()));p.prepare();p.play();return;}
   pool.execute(()->{try{
    var r=new OnlineResolver().resolve(new OnlineLibrary.Entry(m.uri(),m.title(),"bili"));
    if(r.mediaUrl()==null)throw new IOException();
-   a.runOnUiThread(()->{if(!dialog.isShowing())return;
+   a.runOnUiThread(()->{if(current!=active)return;
     var http=new androidx.media3.datasource.DefaultHttpDataSource.Factory().setUserAgent(OnlineResolver.UA).setDefaultRequestProperties(Collections.singletonMap("Referer",r.referer()));
     p.setMediaSource(new androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(r.mediaUrl())));p.prepare();p.play();
    });

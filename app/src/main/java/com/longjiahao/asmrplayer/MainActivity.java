@@ -67,7 +67,7 @@ public class MainActivity extends Activity {
     private float swipeStartX,swipeStartY;private long swipeStartPosition,swipeTarget;private boolean swiping;
     private final Runnable hideGestureHud=()->{if(gestureHud!=null)gestureHud.setVisibility(View.GONE);};
     private final Runnable hideInlineControls = () -> {
-        if (fullscreenButton != null) fullscreenButton.setVisibility(View.GONE);
+        if(this.inlineLayer!=null)this.inlineLayer.hide.run();
     };
     private boolean fullscreen,restoreFullscreen;
     private int previousOrientation=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
@@ -97,8 +97,8 @@ public class MainActivity extends Activity {
     private boolean bound,visible,pendingSource,pendingPlay;
     private long pendingPosition;
     private TextView timerStatus;
-    private final View[] pages=new View[6];
-    private final Button[] tabs=new Button[6];
+    private final View[] pages=new View[5];
+    private final Button[] tabs=new Button[5];
     private final LinearLayout[] libraryRows=new LinearLayout[2];
     private final MediaExport exporter=new MediaExport();
     private final ExecutorService writer=Executors.newSingleThreadExecutor();
@@ -146,7 +146,7 @@ public class MainActivity extends Activity {
         buildUi();
         bindPlayback();
         restoreFullscreen=state!=null && state.getBoolean("fullscreen",false);if(state!=null)previousOrientation=state.getInt("previousOrientation",android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-        if(state != null && state.getString("uri") != null) {
+        if(state != null && state.getString("uri") != null && !mix.pref.contains("a")) {
             String restore=state.getString("uri");if(restore.startsWith("https://")){pendingRestoreOnline=restore;pendingRestoreTitle=state.getString("onlineTitle","在线视频");pendingRestorePosition=state.getLong("position",0);}else openFile(Uri.parse(restore),state.getLong("position",0));
         }
         android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);
@@ -158,7 +158,7 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         if (PlaybackService.OPEN_PLAYBACK.equals(intent.getAction())) showPage(0);
-        else if("offline".equals(intent.getAction()))showPage(5);else onlinePanel.acceptIntent(intent);
+        else if("offline".equals(intent.getAction()))downloads.open(2);else onlinePanel.acceptIntent(intent);
     }
     private final Player.Listener playerListener=new Player.Listener() {
             @Override public void onPlaybackStateChanged(int playbackState) {
@@ -187,7 +187,13 @@ public class MainActivity extends Activity {
     private final android.content.ServiceConnection connection=new android.content.ServiceConnection(){
         public void onServiceConnected(android.content.ComponentName name,android.os.IBinder binder){
             playbackService=((PlaybackService.LocalBinder)binder).service();player=playbackService.player;soundProcessor=playbackService.processor;
-            updateEffects();player.addListener(playerListener);if(visible)player.setVideoSurfaceView(surface);
+            updateEffects();player.addListener(playerListener);
+            boolean freshSession=!playbackService.resumed;
+            playbackService.restore(!pendingSource&&pendingOnline==null&&pendingRestoreOnline==null);
+            mix.connect(playbackService);
+            if(freshSession){mix.useDefault(0);mix.useDefault(1);}
+            if(!PlaybackService.OPEN_PLAYBACK.equals(getIntent().getAction())&&!"offline".equals(getIntent().getAction())&&activePage==0&&pendingOnline==null&&!pendingSource)
+              showPage(Math.max(0,Math.min(4,mix.pref.getInt("page",0))));
             if(pendingRestoreOnline!=null){if(playbackService.sourceUri==null)onlinePanel.restore(pendingRestoreOnline,pendingRestoreTitle,pendingRestorePosition);pendingRestoreOnline=null;}
             if(pendingOnline!=null){OnlineResolver.Result next=pendingOnline;pendingOnline=null;openOnline(next,pendingOnlineLink,pendingOnlineTitle,pendingOnlinePosition);}
             else if(pendingSource && playbackService.sourceUri==null)openFile(selectedUri,pendingPosition);
@@ -200,7 +206,53 @@ public class MainActivity extends Activity {
     };
     private void bindPlayback(){Intent intent=new Intent(this,PlaybackService.class).setAction(PlaybackService.LOCAL_BIND);bound=bindService(intent,connection,Context.BIND_AUTO_CREATE);}
 
+    Mixer mix;
+    Mixer.Overlay inlineLayer,largeLayer;
+    View audioProgress,audioTools,chooseFile;
+    void remember(MediaRef m){
+        if(m==null)return;
+        var edit=mix.pref.edit();
+        if(!m.uri().equals(mix.pref.getString("recent0",""))){
+            for(int i=19;i>0;i--)edit.putString("recent"+i,mix.pref.getString("recent"+(i-1),""));
+            edit.putString("recent0",m.uri()).apply();
+        }
+    }
+    boolean downloaded(MediaRef m){return downloads.local.containsKey("true"+m.uri())||downloads.local.containsKey("false"+m.uri())||downloads.local.containsValue(m)||downloads.extra.contains(m);}
+    
+    Button singleGain,mixButton;
+    void singleSurface(){if(player!=null&&visible&&!fullscreen)player.setVideoSurfaceView(surface);}
+    void mixChrome(boolean show){playerHeading.setVisibility(show?View.VISIBLE:View.GONE);navigation.setVisibility(show?View.VISIBLE:View.GONE);}
+    void displayMix(boolean on){
+        playerBody.setVisibility(on?View.GONE:View.VISIBLE);mix.root.setVisibility(on?View.VISIBLE:View.GONE);
+        chooseFile.setVisibility(on?View.GONE:View.VISIBLE);mix.timer.setVisibility(on?View.VISIBLE:View.GONE);mixButton.setText(on?"单播放":"双播放");
+    }
+    void tuneTop(String key,int value){
+        switch(key){
+            case "bc" -> channelMode.check(MODE_IDS[value]);
+            case "bm" -> spatialMode.check(new int[]{R.id.spatial_off,R.id.spatial_left,R.id.spatial_headphone,R.id.spatial_alternate}[value]);
+            case "btenth" -> cycle.setProgress(value-1);
+            case "bw" -> width.setProgress(value);
+            case "bd" -> distance.setProgress(value);
+            case "bthreshold" -> autoThreshold.setProgress(value);
+            case "balt" -> alternateSpeed.setProgress(value-5);
+            case "blag" -> {
+                delayEnabled.setChecked(value!=0);
+                if(value!=0){delayRight.setChecked(value<0);delayTime.setProgress(Math.abs(value)/10-1);}
+            }
+        }
+        updateEffects();
+    }
+    void mixEffect(boolean spatial){showPanel(spatial?"环绕效果":"声道处理",spatial?movingPanel:channelPanel);}
+    List<MediaRef> mixChoices(){
+        List<MediaRef> list=new ArrayList<>(localQueue(true));list.addAll(onlinePanel.references());list.addAll(localQueue(false));
+        for(MediaRef m:downloads.local.values())if(!list.contains(m))list.add(m);
+        list.addAll(downloads.extra);
+        for(var group:new CollectionLibrary(this).lists())for(MediaRef m:group.items())if(m.playable()&&!list.contains(m))list.add(m);
+        return list;
+    }
+    void assignMix(MediaRef m,boolean b){mix.assign(m,b);}
     private void buildUi(){
+        mix=new Mixer(this);
         shell=new android.widget.FrameLayout(this);shell.setBackground(GlassStyle.backdrop());
         appFrame=new LinearLayout(this);appFrame.setOrientation(LinearLayout.VERTICAL);shell.addView(appFrame,new FrameLayout.LayoutParams(-1,-1));
         mainColumn = new LinearLayout(this);
@@ -219,13 +271,16 @@ public class MainActivity extends Activity {
         LibraryStyle.sectionHeading(playerTitle);
         playerHeading.addView(playerTitle, new LinearLayout.LayoutParams(0, -2, 1));
         Button choose = button("选文件", false);
-        choose.setTextSize(14);
+        chooseFile=choose;choose.setTextSize(14);mix.timer.setVisibility(View.GONE);playerHeading.addView(mix.timer,new LinearLayout.LayoutParams(dp(74),dp(46)));
+        playerTitle.setSingleLine();playerTitle.setTextSize(19);playerTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        mixButton=mix.button("双播放",v->{if(playbackService!=null)mix.setDual(!playbackService.dual);});
+        playerHeading.addView(mixButton,new LinearLayout.LayoutParams(dp(66),dp(46)));
         playerHeading.addView(choose, new LinearLayout.LayoutParams(dp(86), dp(48)));
         choose.setOnClickListener(v -> selectFile());
         playerPage.addView(playerHeading);
         playerBody = new LinearLayout(this);
         playerBody.setOrientation(LinearLayout.VERTICAL);
-        playerPage.addView(playerBody, new LinearLayout.LayoutParams(-1, 0, 1));
+        mix.root.setVisibility(View.GONE);playerPage.addView(mix.root,new LinearLayout.LayoutParams(-1,0,1));playerPage.addView(playerBody, new LinearLayout.LayoutParams(-1, 0, 1));
         buildInlineVideo();
         playerControls = new ScrollView(this);
         playerControls.setFillViewport(true);
@@ -252,9 +307,16 @@ public class MainActivity extends Activity {
         seekBar.setContentDescription("播放进度");
         progress.addView(seekBar, new LinearLayout.LayoutParams(0, dp(48), 1));
         progress.addView(durationLabel);
-        root.addView(progress);
+        root.addView(progress);audioProgress=progress;
         wireSeek(seekBar);
-        root.addView(transport());
+        audioTools=transport();root.addView(audioTools);
+        LinearLayout gains=mix.line(false);
+        singleGain=mix.button("音量 100%",v->mix.sheet(0));
+        gains.addView(mix.button("−",v->{if(player!=null)mix.gain(0,soundProcessor.percent-5);}),dp(44),-1);
+        gains.addView(singleGain,mix.weight());
+        gains.addView(mix.button("＋",v->{if(player!=null)mix.gain(0,soundProcessor.percent+5);}),dp(44),-1);
+        gains.addView(mix.button("恢复",v->mix.gain(0,100)),dp(54),-1);
+        root.addView(gains,-1,dp(46));
         gap(root, 10);
         addPlaybackActions(root);
         gap(root, 20);
@@ -272,7 +334,7 @@ public class MainActivity extends Activity {
         cancelButton=button("取消处理",false);cancelButton.setVisibility(View.GONE);root.addView(cancelButton);cancelButton.setOnClickListener(v->{exporter.cancel();exporting=false;finishExportUi();exportStatus.setText("处理已取消，原文件未修改。");});
         exportStatus=text("戴耳机试听后，再保存当前效果。",12,GlassStyle.MUTED,false);gap(root,8);root.addView(exportStatus);
         for(int i=0;i<2;i++){ScrollView list=new ScrollView(this);LinearLayout rows=column(20);list.addView(rows);libraryRows[i]=rows;pages[i+1]=list;attachPage(list);renderLibrary(i==1);list.setOnScrollChangeListener((v,x,y,oldX,oldY)->scheduleDetails());}
-        onlinePanel=new OnlinePanel(this,new OnlinePanel.Host(){public void play(OnlineResolver.Result source,String link,String title,long position){openOnline(source,link,title,position);}public Button heart(OnlineLibrary.Entry entry){return collectionsPanel.heart(MediaRef.online(entry));}public void addTo(OnlineLibrary.Entry entry){collectionsPanel.addTo(MediaRef.online(entry));}public void information(OnlineLibrary.Entry entry){collectionsPanel.information(MediaRef.online(entry));}public void next(OnlineLibrary.Entry entry){enqueueNext(MediaRef.online(entry));}public void download(OnlineLibrary.Entry e){downloads.choose(e);}});pages[3]=onlinePanel.createView();attachPage(pages[3]);pages[4]=collectionsPanel.createView();attachPage(pages[4]);downloads=new Downloads(this);pages[5]=downloads.root;attachPage(pages[5]);
+        onlinePanel=new OnlinePanel(this,new OnlinePanel.Host(){public void play(OnlineResolver.Result source,String link,String title,long position){openOnline(source,link,title,position);}public Button heart(OnlineLibrary.Entry entry){return collectionsPanel.heart(MediaRef.online(entry));}public void addTo(OnlineLibrary.Entry entry){collectionsPanel.addTo(MediaRef.online(entry));}public void information(OnlineLibrary.Entry entry){collectionsPanel.information(MediaRef.online(entry));}public void next(OnlineLibrary.Entry entry){enqueueNext(MediaRef.online(entry));}public void download(OnlineLibrary.Entry e){downloads.choose(e);}});downloads=new Downloads(this,onlinePanel);downloads.tab=mix.pref.getInt("biliTab",0);downloads.video=mix.pref.getBoolean("videos",false);pages[3]=downloads.root;attachPage(pages[3]);pages[4]=collectionsPanel.createView();attachPage(pages[4]);
         buildMiniPlayer();
         miniDock = new FrameLayout(this);
         miniDock.setPadding(dp(12), dp(4), dp(12), dp(4));
@@ -284,12 +346,12 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams navigationSlot = new LinearLayout.LayoutParams(-1, -2);
         navigationSlot.setMargins(dp(12), dp(4), dp(12), dp(8));
         mainColumn.addView(navigation, navigationSlot);
-        String[] names = {"播放", "音乐", "视频", "在线", "清单", "下载"};
+        String[] names = {"播放", "音乐", "视频", "bilibili", "清单"};
         for (int i = 0; i < names.length; i++) {
             final int page = i;
             Button tab = button(names[i], false);
             tabs[i] = tab;
-            tab.setTextSize(12);
+            tab.setTextSize(i==3?11:12);
             tab.setMinWidth(0);
             tab.setMinimumWidth(0);
             tab.setPadding(0, dp(5), 0, dp(5));
@@ -303,7 +365,7 @@ public class MainActivity extends Activity {
         createFullscreen();showPage(0);
         appFrame.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
                 applyWindowLayout(r - l, b - t));
-        shell.setOnApplyWindowInsetsListener((v,insets)->{int l,t,r,b;if(android.os.Build.VERSION.SDK_INT>=30){android.graphics.Insets safe=insets.getInsets(fullscreen?WindowInsets.Type.displayCutout():WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());l=safe.left;t=safe.top;r=safe.right;b=safe.bottom;}else{l=insets.getSystemWindowInsetLeft();t=fullscreen?0:insets.getSystemWindowInsetTop();r=insets.getSystemWindowInsetRight();b=fullscreen?0:insets.getSystemWindowInsetBottom();}v.setPadding(l,t,r,b);return insets;});setContentView(shell);onlinePanel.acceptIntent(getIntent());if("offline".equals(getIntent().getAction()))showPage(5);
+        shell.setOnApplyWindowInsetsListener((v,insets)->{int l,t,r,b;if(android.os.Build.VERSION.SDK_INT>=30){android.graphics.Insets safe=insets.getInsets(fullscreen?WindowInsets.Type.displayCutout():WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());l=safe.left;t=safe.top;r=safe.right;b=safe.bottom;}else{l=insets.getSystemWindowInsetLeft();t=fullscreen?0:insets.getSystemWindowInsetTop();r=insets.getSystemWindowInsetRight();b=fullscreen?0:insets.getSystemWindowInsetBottom();}v.setPadding(l,t,r,b);return insets;});setContentView(shell);onlinePanel.acceptIntent(getIntent());if("offline".equals(getIntent().getAction()))downloads.open(2);
     }
 
     private void buildMiniPlayer() {
@@ -399,8 +461,8 @@ public class MainActivity extends Activity {
             View panel = playerControls.getChildAt(0);
             panel.setPadding(dp(18), dp(14), dp(split ? 0 : 18), dp(20));
             var videoSlot = (FrameLayout.LayoutParams) videoBox.getLayoutParams();
-            videoSlot.setMarginStart(dp(split ? 0 : 18));
-            videoSlot.setMarginEnd(dp(split ? 0 : 18));
+            videoSlot.setMarginStart(0);
+            videoSlot.setMarginEnd(0);
             videoSlot.topMargin = dp(split ? 14 : 0);
             videoBox.setLayoutParams(videoSlot);
             updatePreviewPresentation();
@@ -429,10 +491,10 @@ public class MainActivity extends Activity {
         if (windowMode == null || previewArea.getWidth() <= 0) return;
         boolean split = windowMode == PlayerWindowLayout.Mode.SPLIT;
         float density = getResources().getDisplayMetrics().density;
-        int width = Math.round(previewArea.getWidth() / density) - (split ? 0 : 36);
+        int width = Math.round(previewArea.getWidth() / density);
         int height = Math.round((split ? playerBody.getHeight() : playerPage.getHeight()) / density);
         int target = windowMode == PlayerWindowLayout.Mode.COMPACT
-                ? Math.max(dp(80), Math.min(dp(260), Math.min((int) ((previewArea.getWidth() - dp(36)) * 9L / 16), (int) (playerPage.getHeight() * .42))))
+                ? Math.max(dp(80), Math.min(dp(260), Math.min((int) (previewArea.getWidth() * 9L / 16), (int) (playerPage.getHeight() * .42))))
                 : dp(PlayerWindowLayout.previewHeight(windowMode, width, height));
         for (View view : new View[]{videoBox, audioPlaceholder}) {
             var slot = view.getLayoutParams();
@@ -446,19 +508,7 @@ public class MainActivity extends Activity {
     private void inlineSwipe(View target){
         TextView hud=text("",15,GlassStyle.TEXT,true);hud.setGravity(Gravity.CENTER);hud.setBackgroundColor(0xcc101318);hud.setVisibility(View.GONE);
         previewArea.addView(hud,new FrameLayout.LayoutParams(-1,dp(52),Gravity.CENTER));
-        target.setOnTouchListener(new View.OnTouchListener(){
-          float x,y;long pos,to;boolean drag;
-          public boolean onTouch(View v,android.view.MotionEvent e){
-           if(player==null)return false;
-           switch(e.getActionMasked()){
-            case 0 -> {x=e.getX();y=e.getY();pos=to=player.getCurrentPosition();drag=false;}
-            case 2 -> {float dx=e.getX()-x;if(Math.abs(dx)>dp(10)&&Math.abs(dx)>Math.abs(e.getY()-y)*1.3&&player.isCurrentMediaItemSeekable())drag=true;
-             if(drag){to=SwipeSeek.target(pos,dx,v.getWidth(),player.getDuration());hud.setText((to>=pos?"+":"−")+time(Math.abs(to-pos))+"   "+time(to)+" / "+time(player.getDuration()));hud.setVisibility(View.VISIBLE);}}
-            case 1 -> {hud.setVisibility(View.GONE);if(drag)queueSeek(to);else if(Math.abs(e.getY()-y)<dp(12))v.performClick();}
-            case 3 -> hud.setVisibility(View.GONE);
-           }return true;
-          }
-        });
+        mix.gestures(target,0,hud,target::performClick);
     }
     private android.widget.ImageView albumArt;
     private void updatePreviewPresentation() {
@@ -474,7 +524,7 @@ public class MainActivity extends Activity {
     }
 
     private void setPreviewVisible(boolean visible) {
-        if (!visible) clearInlineControls();
+        if(audioTools!=null){audioTools.setVisibility(visible?View.GONE:View.VISIBLE);audioProgress.setVisibility(visible?View.GONE:View.VISIBLE);}if (!visible) clearInlineControls();
         videoBox.setVisibility(visible ? View.VISIBLE : View.GONE);
         updatePreviewPresentation();
     }
@@ -491,8 +541,8 @@ public class MainActivity extends Activity {
         videoBox.setVisibility(View.GONE);
         videoBox.setContentDescription("视频画面，轻点显示全屏按钮");
         FrameLayout.LayoutParams slot = new FrameLayout.LayoutParams(-1, dp(190), Gravity.TOP);
-        slot.setMarginStart(dp(18));
-        slot.setMarginEnd(dp(18));
+        slot.setMarginStart(0);
+        slot.setMarginEnd(0);
         previewArea.addView(videoBox, slot);
 
         surface = new SurfaceView(this);
@@ -504,14 +554,8 @@ public class MainActivity extends Activity {
         controls.setMargins(dp(8), dp(8), dp(8), dp(8));
         videoBox.addView(fullscreenButton, controls);
         fullscreenButton.setOnClickListener(v -> enterFullscreen());
-        videoBox.setOnClickListener(v -> {
-            boolean show = fullscreenButton.getVisibility() != View.VISIBLE;
-            clearInlineControls();
-            if (show) {
-                fullscreenButton.setVisibility(View.VISIBLE);
-                handler.postDelayed(hideInlineControls, 3000);
-            }
-        });
+        inlineLayer=mix.new Overlay(videoBox,0,false,fullscreenButton);
+        videoBox.setOnClickListener(v->inlineLayer.toggle());
         videoBox.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> fitVideo());
         LinearLayout audio = new LinearLayout(this);
         audio.setOrientation(LinearLayout.VERTICAL);
@@ -655,10 +699,10 @@ public class MainActivity extends Activity {
           shortcuts.addView(b,new LinearLayout.LayoutParams(0,dp(48),1));
         }
         delayEnabled.setOnCheckedChangeListener((b,on)->updateEffects());delayRight.setOnCheckedChangeListener((b,on)->updateEffects());
-        channelMode.setOnCheckedChangeListener((g,id)->updateEffects());spatialMode.setOnCheckedChangeListener((g,id)->{moving.setChecked(id==R.id.spatial_left);surround.setChecked(id==R.id.spatial_headphone);updateEffects();});SeekBar.OnSeekBarChangeListener effects=new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int p,boolean user){updateEffects();}};delayTime.setOnSeekBarChangeListener(effects);cycle.setOnSeekBarChangeListener(effects);width.setOnSeekBarChangeListener(effects);autoThreshold.setOnSeekBarChangeListener(effects);distance.setOnSeekBarChangeListener(effects);alternateSpeed.setOnSeekBarChangeListener(effects);Button reset=button("一键默认",true);movingPanel.addView(reset,new LinearLayout.LayoutParams(-1,dp(48)));reset.setOnClickListener(v->{delayTime.setProgress(49);delayRight.setChecked(false);if(spatialMode.getCheckedRadioButtonId()==R.id.spatial_alternate){alternateSpeed.setProgress((EffectDefaults.ALTERNATE_MILLIS-EffectDefaults.ALTERNATE_MIN_MILLIS)/EffectDefaults.ALTERNATE_STEP_MILLIS);updateEffects();return;}cycle.setProgress(EffectDefaults.CYCLE_TENTHS-1);width.setProgress(EffectDefaults.WIDTH);distance.setProgress(EffectDefaults.DISTANCE);updateEffects();});
+        channelMode.setOnCheckedChangeListener((g,id)->updateEffects());spatialMode.setOnCheckedChangeListener((g,id)->{moving.setChecked(id==R.id.spatial_left);surround.setChecked(id==R.id.spatial_headphone);updateEffects();});SeekBar.OnSeekBarChangeListener effects=new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}public void onProgressChanged(SeekBar s,int p,boolean user){updateEffects();}};delayTime.setOnSeekBarChangeListener(effects);cycle.setOnSeekBarChangeListener(effects);width.setOnSeekBarChangeListener(effects);autoThreshold.setOnSeekBarChangeListener(effects);distance.setOnSeekBarChangeListener(effects);alternateSpeed.setOnSeekBarChangeListener(effects);Button saveDefault=button("设为默认",true);movingPanel.addView(saveDefault,new LinearLayout.LayoutParams(-1,dp(48)));saveDefault.setOnClickListener(v->mix.saveDefault(0));Button reset=button("恢复默认",false);movingPanel.addView(reset,new LinearLayout.LayoutParams(-1,dp(48)));reset.setOnClickListener(v->{if(mix.useDefault(0))return;delayTime.setProgress(49);delayRight.setChecked(false);if(spatialMode.getCheckedRadioButtonId()==R.id.spatial_alternate){alternateSpeed.setProgress((EffectDefaults.ALTERNATE_MILLIS-EffectDefaults.ALTERNATE_MIN_MILLIS)/EffectDefaults.ALTERNATE_STEP_MILLIS);updateEffects();return;}cycle.setProgress(EffectDefaults.CYCLE_TENTHS-1);width.setProgress(EffectDefaults.WIDTH);distance.setProgress(EffectDefaults.DISTANCE);updateEffects();});
     }
     private void showPanel(String title,LinearLayout panel){if(panel.getParent()!=null)((android.view.ViewGroup)panel.getParent()).removeView(panel);android.app.Dialog dialog=new android.app.Dialog(this,R.style.GlassDialog);LinearLayout wrap=column(0);wrap.setClipToPadding(false);TextView heading=text(title,21,GlassStyle.TEXT,true);heading.setPadding(dp(20),dp(8),dp(20),dp(8));wrap.addView(heading);ScrollView scroll=new ScrollView(this);scroll.addView(panel);wrap.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));Button done=button("完成",true);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(52));lp.setMargins(dp(20),dp(8),dp(20),dp(8));wrap.addView(done,lp);done.setOnClickListener(v->dialog.dismiss());dialog.setContentView(wrap);effectsDialog=dialog;dialog.setOnDismissListener(d->{scroll.removeView(panel);if(effectsDialog==dialog)effectsDialog=null;});dialog.show();android.view.Window window=dialog.getWindow();if(window!=null){GlassWindow.apply(window);AdaptiveDialogLayout.apply(this,window,460);}}
-    private void chooseTimer() {
+    void chooseTimer() {
         if (playbackService == null || timerSheet != null) return;
         timerSheet = new SleepTimerSheet(this, minutes -> {
             if (playbackService != null) playbackService.setTimer(minutes);
@@ -684,12 +728,12 @@ public class MainActivity extends Activity {
         if (timerSheet != null) timerSheet.update(active, finished, remaining);
     }
     void showPage(int page) {
-        downloads.show(page==5);
+        Covers.stop();downloads.show(page==3);
         activePage = page;
-        if (page != 0) clearInlineControls();
+        if(page!=0&&mix.focus>=0){mix.focus=-1;mix.layout();}if (page != 0) clearInlineControls();
         updateLibrarySelection();
         if (page == 4) collectionsPanel.render();
-        String[] icons = {"play", "music", "video", "online", "queue", "download"};
+        String[] icons = {"play", "music", "video", "online", "queue"};
         for (int i = 0; i < pages.length; i++) {
             boolean selected = i == page;
             int tint = selected ? ACCENT : LibraryStyle.MUTED;
@@ -718,7 +762,7 @@ public class MainActivity extends Activity {
     }
     private void renderLibrary(boolean video){
         LinearLayout rows=libraryRows[video?1:0];rows.removeAllViews();java.util.List<MediaLibrary.Entry> entries=library.list(video);LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);heading.addView(text(video?"视频":"音乐",28,GlassStyle.TEXT,true),new LinearLayout.LayoutParams(0,-2,1));Button add=button(video?"＋ 导入视频":"＋ 导入音乐",true);add.setTextSize(14);heading.addView(add,new LinearLayout.LayoutParams(dp(136),dp(48)));add.setOnClickListener(v->importFiles(video));rows.addView(heading);if(video)Covers.toggle(this,heading,"video",()->renderLibrary(true));int number=0;gap(rows,10);rows.addView(text(video?"退出页面，声音继续播放":"直接读取源文件",14,GlassStyle.MUTED,false));gap(rows,18);if(entries.isEmpty())rows.addView(LibraryStyle.empty(this,video?"video":"music",video?"还没有导入视频":"还没有导入音乐",video?"点上方的导入视频，从本机选择文件。":"点上方的导入音乐，从本机选择文件。"));
-        for(MediaLibrary.Entry entry:entries){LinearLayout row=new LinearLayout(this);row.setTag(entry.uri());row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(10),dp(12),dp(4),dp(12));LibraryStyle.card(row,entry.uri().equals(selectedUri==null?"":selectedUri.toString()));android.widget.ImageView preview=new android.widget.ImageView(this);preview.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);preview.setBackground(GlassStyle.material(this, GlassStyle.Material.PANEL, 12));preview.setClipToOutline(true);preview.setImageDrawable(icon(video?"video":"music",ACCENT,28));row.addView(preview,new LinearLayout.LayoutParams(dp(video?100:52),dp(video?62:52)));LinearLayout labels=new LinearLayout(this);labels.setOrientation(LinearLayout.VERTICAL);labels.setPadding(dp(12),0,dp(4),0);TextView name=text(entry.name(),16,GlassStyle.TEXT,true);name.setMaxLines(2);labels.addView(name);TextView detail=text("源文件",12,GlassStyle.MUTED,false);labels.addView(detail);row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));row.addView(collectionsPanel.heart(MediaRef.local(entry)),new LinearLayout.LayoutParams(dp(48),dp(48)));Button info=LibraryStyle.more(this,entry.name());info.setContentDescription(entry.name()+"操作");row.addView(info,new LinearLayout.LayoutParams(dp(48),dp(48)));info.setOnClickListener(v->new android.app.AlertDialog.Builder(this).setTitle(entry.name()).setItems(new String[]{"加入清单","信息","下一首播放","移出列表"},(d,which)->{MediaRef item=MediaRef.local(entry);if(which==0)collectionsPanel.addTo(item);else if(which==1)collectionsPanel.information(item);else if(which==2)enqueueNext(item);else{library.remove(entry.uri());renderLibrary(video);}}).setNegativeButton("返回",null).show());row.setOnClickListener(v->{java.util.List<MediaRef> tracks=localQueue(video);int index=0;for(int j=0;j<tracks.size();j++)if(tracks.get(j).uri().equals(entry.uri())){index=j;break;}startQueue(tracks,index);});if(video)Covers.add(this,rows,row,preview,MediaRef.local(entry),"video",number++);else{LibraryStyle.addCard(rows,row);applyCachedDetails(entry,preview,detail);}}
+        for(MediaLibrary.Entry entry:entries){LinearLayout row=new LinearLayout(this);row.setTag(entry.uri());row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(10),dp(12),dp(4),dp(12));LibraryStyle.card(row,entry.uri().equals(selectedUri==null?"":selectedUri.toString()));android.widget.ImageView preview=new android.widget.ImageView(this);preview.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);preview.setBackground(GlassStyle.material(this, GlassStyle.Material.PANEL, 12));preview.setClipToOutline(true);preview.setImageDrawable(icon(video?"video":"music",ACCENT,28));row.addView(preview,new LinearLayout.LayoutParams(dp(video?100:52),dp(video?62:52)));LinearLayout labels=new LinearLayout(this);labels.setOrientation(LinearLayout.VERTICAL);labels.setPadding(dp(12),0,dp(4),0);TextView name=text(entry.name(),16,GlassStyle.TEXT,true);name.setMaxLines(2);labels.addView(name);TextView detail=text("源文件",12,GlassStyle.MUTED,false);labels.addView(detail);row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));row.addView(collectionsPanel.heart(MediaRef.local(entry)),new LinearLayout.LayoutParams(dp(48),dp(48)));Button info=LibraryStyle.more(this,entry.name());info.setContentDescription(entry.name()+"操作");row.addView(info,new LinearLayout.LayoutParams(dp(48),dp(48)));info.setOnClickListener(v->new android.app.AlertDialog.Builder(this).setTitle(entry.name()).setItems(new String[]{"加入清单","信息","下一首播放","移出列表","在播放器 A 播放","在播放器 B 播放","重命名原文件"},(d,which)->{if(which==6){renameDialog(entry);return;}MediaRef item=MediaRef.local(entry);if(which>=4){assignMix(item,which==5);return;}if(which==0)collectionsPanel.addTo(item);else if(which==1)collectionsPanel.information(item);else if(which==2)enqueueNext(item);else{library.remove(entry.uri());renderLibrary(video);}}).setNegativeButton("返回",null).show());row.setOnClickListener(v->{java.util.List<MediaRef> tracks=localQueue(video);int index=0;for(int j=0;j<tracks.size();j++)if(tracks.get(j).uri().equals(entry.uri())){index=j;break;}startQueue(tracks,index);});if(video)Covers.add(this,rows,row,preview,MediaRef.local(entry),"video",number++);else{LibraryStyle.addCard(rows,row);applyCachedDetails(entry,preview,detail);}}
         scheduleDetails();
     }
     private void applyCachedDetails(MediaLibrary.Entry entry,android.widget.ImageView preview,TextView detail){String duration=durationCache.get(entry.uri());if(duration!=null)detail.setText(duration);android.graphics.Bitmap cached=thumbnailCache.get(entry.uri());if(cached!=null)preview.setImageBitmap(cached);}
@@ -741,29 +785,112 @@ public class MainActivity extends Activity {
         fullscreenLayer=new GestureVideoLayout(this);fullscreenLayer.setBackgroundColor(Color.BLACK);fullscreenLayer.setVisibility(View.GONE);shell.addView(fullscreenLayer,new android.widget.FrameLayout.LayoutParams(-1,-1));fullVideo=new android.widget.FrameLayout(this);fullscreenLayer.addView(fullVideo,new android.widget.FrameLayout.LayoutParams(-1,-1));fullVideo.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fitVideo());
         fullChrome=new android.widget.FrameLayout(this);fullscreenLayer.addView(fullChrome,new android.widget.FrameLayout.LayoutParams(-1,-1));Button close=iconButton("close",false);close.setContentDescription("退出全屏");android.widget.FrameLayout.LayoutParams closeLp=new android.widget.FrameLayout.LayoutParams(dp(48),dp(48),Gravity.TOP|Gravity.START);closeLp.setMargins(dp(12),dp(12),0,0);fullChrome.addView(close,closeLp);close.setOnClickListener(v->exitFullscreen());
         gestureHud=text("",20,GlassStyle.TEXT,true);gestureHud.setGravity(Gravity.CENTER);gestureHud.setPadding(dp(20),dp(14),dp(20),dp(14));gestureHud.setBackground(GlassStyle.material(this, GlassStyle.Material.OVER_VIDEO, 18));gestureHud.setVisibility(View.GONE);fullscreenLayer.addView(gestureHud,new android.widget.FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
-        fullscreenLayer.setContentDescription("左右滑动快进快退，双击播放暂停，单击显示退出入口");fullscreenLayer.setOnClickListener(v->{fullChrome.setVisibility(fullChrome.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);armFullscreenControls();});
-        android.view.GestureDetector taps=new android.view.GestureDetector(this,new android.view.GestureDetector.SimpleOnGestureListener(){@Override public boolean onDown(android.view.MotionEvent e){return true;}@Override public boolean onSingleTapConfirmed(android.view.MotionEvent e){if(!swiping)fullscreenLayer.performClick();return true;}@Override public boolean onDoubleTap(android.view.MotionEvent e){togglePlay();showGestureHud(player!=null && player.getPlayWhenReady()?"播放":"暂停");handler.postDelayed(hideGestureHud,1000);return true;}});
-        fullscreenLayer.setOnTouchListener((view,event)->{if(player==null)return true;switch(event.getActionMasked()){
-            case android.view.MotionEvent.ACTION_DOWN -> {swipeStartX=event.getX();swipeStartY=event.getY();swipeStartPosition=player.getCurrentPosition();swiping=false;handler.removeCallbacks(hideGestureHud);taps.onTouchEvent(event);}
-            case android.view.MotionEvent.ACTION_MOVE -> {float dx=event.getX()-swipeStartX,dy=event.getY()-swipeStartY;if(!swiping && Math.abs(dx)>dp(14) && Math.abs(dx)>Math.abs(dy)*1.3 && player.isCurrentMediaItemSeekable()){swiping=true;handler.removeCallbacks(hideFullControls);android.view.MotionEvent cancel=android.view.MotionEvent.obtain(event.getDownTime(),event.getEventTime(),android.view.MotionEvent.ACTION_CANCEL,event.getX(),event.getY(),0);taps.onTouchEvent(cancel);cancel.recycle();}if(swiping){swipeTarget=SwipeSeek.target(swipeStartPosition,dx,fullscreenLayer.getWidth(),player.getDuration());long delta=swipeTarget-swipeStartPosition;showGestureHud((delta>=0?"快进 ":"快退 ")+time(Math.abs(delta))+"\n"+time(swipeTarget)+" / "+time(player.getDuration()));}else taps.onTouchEvent(event);}
-            case android.view.MotionEvent.ACTION_UP -> {if(swiping){queueSeek(swipeTarget);swiping=false;handler.postDelayed(hideGestureHud,700);armFullscreenControls();}else taps.onTouchEvent(event);}
-            case android.view.MotionEvent.ACTION_CANCEL -> {swiping=false;gestureHud.setVisibility(View.GONE);taps.onTouchEvent(event);armFullscreenControls();}
-            default -> {}
-        }return true;});
+        largeLayer=mix.new Overlay(fullChrome,0,false,close);
+        mix.gestures(fullscreenLayer,0,gestureHud,largeLayer::toggle);
     }
     private void showGestureHud(String label){gestureHud.setText(label);gestureHud.setVisibility(View.VISIBLE);}
-    private void updateVideoVisibility(){boolean video=player!=null && player.getCurrentTracks().isTypeSelected(C.TRACK_TYPE_VIDEO);if(!video && fullscreen)exitFullscreen();setPreviewVisible(video);if(video && restoreFullscreen && visible){restoreFullscreen=false;enterFullscreen();}}
-    private void fitVideo(){android.widget.FrameLayout target=fullscreen?fullVideo:videoBox;if(target==null || surface==null)return;VideoFit.Size size=VideoFit.fit(target.getWidth(),target.getHeight(),videoRatio);if(size.width()==0)return;android.view.ViewGroup.LayoutParams current=surface.getLayoutParams();if(current.width!=size.width() || current.height!=size.height()){surface.setLayoutParams(new android.widget.FrameLayout.LayoutParams(size.width(),size.height(),Gravity.CENTER));}}
-    private void enterFullscreen(){if(fullscreen || player==null || !player.getCurrentTracks().isTypeSelected(C.TRACK_TYPE_VIDEO))return;clearInlineControls();fullscreen=true;if(getRequestedOrientation()!=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)previousOrientation=getRequestedOrientation();player.clearVideoSurfaceView(surface);videoBox.removeView(surface);fullVideo.addView(surface,new android.widget.FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));appFrame.setVisibility(View.GONE);fullscreenLayer.setVisibility(View.VISIBLE);fullChrome.setVisibility(View.VISIBLE);if(android.os.Build.VERSION.SDK_INT>=33){fullBack=this::exitFullscreen;getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,fullBack);}player.setVideoSurfaceView(surface);setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);systemBars(true);shell.requestApplyInsets();shell.post(this::fitVideo);armFullscreenControls();refresh();}
+    private void updateVideoVisibility(){boolean video=player!=null && player.getCurrentTracks().isTypeSelected(C.TRACK_TYPE_VIDEO);if(!video && fullscreen)exitFullscreen();setPreviewVisible(video);if(video && !playbackService.dual && restoreFullscreen && visible){restoreFullscreen=false;enterFullscreen();}}
+    void fitVideo(){android.widget.FrameLayout target=fullscreen?fullVideo:videoBox;if(target==null || surface==null)return;VideoFit.Size size=VideoFit.scale(target.getWidth(),target.getHeight(),videoRatio,mix.pref.getBoolean("complete0",true));if(size.width()==0)return;android.view.ViewGroup.LayoutParams current=surface.getLayoutParams();if(current.width!=size.width() || current.height!=size.height()){surface.setLayoutParams(new android.widget.FrameLayout.LayoutParams(size.width(),size.height(),Gravity.CENTER));}}
+    private void enterFullscreen(){if(fullscreen || player==null || !player.getCurrentTracks().isTypeSelected(C.TRACK_TYPE_VIDEO))return;clearInlineControls();fullscreen=true;if(getRequestedOrientation()!=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)previousOrientation=getRequestedOrientation();player.clearVideoSurfaceView(surface);videoBox.removeView(surface);fullVideo.addView(surface,new android.widget.FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));appFrame.setVisibility(View.GONE);fullscreenLayer.setVisibility(View.VISIBLE);largeLayer.layer.setVisibility(View.VISIBLE);fullChrome.setVisibility(View.VISIBLE);if(android.os.Build.VERSION.SDK_INT>=33){fullBack=this::exitFullscreen;getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,fullBack);}player.setVideoSurfaceView(surface);setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);systemBars(true);shell.requestApplyInsets();shell.post(this::fitVideo);armFullscreenControls();refresh();}
     private void exitFullscreen(){if(!fullscreen)return;fullscreen=false;swiping=false;gestureHud.setVisibility(View.GONE);handler.removeCallbacks(hideGestureHud);handler.removeCallbacks(hideFullControls);if(android.os.Build.VERSION.SDK_INT>=33 && fullBack!=null){getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(fullBack);fullBack=null;}if(player!=null)player.clearVideoSurfaceView(surface);fullVideo.removeView(surface);videoBox.addView(surface,0,new android.widget.FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));fullscreenLayer.setVisibility(View.GONE);appFrame.setVisibility(View.VISIBLE);if(player!=null && visible)player.setVideoSurfaceView(surface);setRequestedOrientation(previousOrientation);systemBars(false);shell.requestApplyInsets();shell.post(this::fitVideo);refresh();}
-    private void armFullscreenControls(){handler.removeCallbacks(hideFullControls);if(fullscreen && !swiping && player!=null && player.isPlaying())handler.postDelayed(hideFullControls,3000);}
+    private void armFullscreenControls(){handler.removeCallbacks(hideFullControls);if(fullscreen&&largeLayer!=null)largeLayer.arm();}
     private void systemBars(boolean hide){if(android.os.Build.VERSION.SDK_INT>=30){android.view.WindowInsetsController controller=getWindow().getInsetsController();if(controller!=null){controller.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);if(hide)controller.hide(WindowInsets.Type.systemBars());else controller.show(WindowInsets.Type.systemBars());}}else getWindow().getDecorView().setSystemUiVisibility(hide?View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_STABLE|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN:View.SYSTEM_UI_FLAG_LAYOUT_STABLE);}
 
-    private void importFiles(boolean video){Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(video?"video/*":"audio/*");intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);startActivityForResult(intent,video?104:103);}
+    private void renameMessage(String text){android.widget.Toast.makeText(this,text,android.widget.Toast.LENGTH_LONG).show();}
+    private void renameDialog(MediaLibrary.Entry e){
+        if(exporting||copying){renameMessage("请等待文件处理完成");return;}
+        String ext=FileTitle.suffix(e.name());
+        LinearLayout box=column(18);box.setPadding(dp(22),dp(12),dp(22),dp(8));
+        android.widget.EditText field=new android.widget.EditText(this);field.setSingleLine();field.setTextColor(GlassStyle.TEXT);
+        field.setText(e.name().substring(0,e.name().length()-ext.length()));field.setSelectAllOnFocus(true);
+        LinearLayout line=mix.line(false);line.addView(field,mix.weight());line.addView(text(ext,15,GlassStyle.MUTED,false));box.addView(line,-1,dp(54));
+        box.addView(text("会修改设备上的原文件名，保留文件格式。",13,GlassStyle.MUTED,false));
+        var dialog=new android.app.AlertDialog.Builder(this).setTitle("重命名原文件").setView(box).setNegativeButton("取消",null).setPositiveButton("保存",null).show();
+        dialog.getButton(-1).setOnClickListener(v->{
+            try{
+                String name=FileTitle.build(field.getText().toString(),e.name());
+                dialog.dismiss();if(!name.equals(e.name()))renameSource(e,name,0);
+            }catch(IllegalArgumentException ex){field.setError(ex.getMessage());}
+        });
+        field.requestFocus();
+    }
+    private boolean persistRename(Uri uri){
+        try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);return true;}catch(RuntimeException ignored){}
+        try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);return true;}catch(RuntimeException ignored){}
+        return false;
+    }
+    private void renameSource(MediaLibrary.Entry e,String name,int grant){
+        Uri old=Uri.parse(e.uri());var resolver=getContentResolver();
+        boolean writable=checkUriPermission(old,android.os.Process.myPid(),android.os.Process.myUid(),Intent.FLAG_GRANT_WRITE_URI_PERMISSION)==android.content.pm.PackageManager.PERMISSION_GRANTED;
+        if(grant==0&&!writable&&!"media".equals(old.getAuthority())){
+            getSharedPreferences("rename213",0).edit().putString("old",e.uri()).putString("new",name).apply();
+            try{
+                Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(e.video()?"video/*":"audio/*")
+                    .putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,old).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                renameMessage("请重新选中原文件，授权修改名称");startActivityForResult(pick,621);
+            }catch(RuntimeException error){renameMessage("无法打开系统文件选择器");}
+            return;
+        }
+        fileLookup.execute(()->{
+            Uri result=null;
+            if(grant!=622&&android.provider.DocumentsContract.isDocumentUri(this,old)){
+                try{result=android.provider.DocumentsContract.renameDocument(resolver,old,name);}catch(Exception ignored){}
+            }
+            if(result==null&&android.os.Build.VERSION.SDK_INT>=30){
+                try{
+                    Uri media="media".equals(old.getAuthority())?old:android.provider.MediaStore.getMediaUri(this,old);
+                    if(media!=null&&"media".equals(media.getAuthority())){
+                        if(grant!=622){
+                            var request=android.provider.MediaStore.createWriteRequest(resolver,java.util.Collections.singletonList(media));
+                            handler.post(()->{
+                                if(destroyed)return;
+                                getSharedPreferences("rename213",0).edit().putString("old",e.uri()).putString("new",name).apply();
+                                try{startIntentSenderForResult(request.getIntentSender(),622,null,0,0,0);}
+                                catch(Exception ex){renameMessage("系统未能授权改名");}
+                            });return;
+                        }
+                        var change=new android.content.ContentValues();change.put(OpenableColumns.DISPLAY_NAME,name);
+                        if(resolver.update(media,change,null,null)==1){
+                            result=old;
+                            try{Uri doc=android.provider.MediaStore.getDocumentUri(this,media);
+                                if(doc!=null&&!doc.equals(old)&&"com.android.externalstorage.documents".equals(old.getAuthority()))result=doc;
+                            }catch(RuntimeException ignored){}
+                        }
+                    }
+                }catch(Exception ignored){}
+            }
+            if(result==null){handler.post(()->renameMessage("改名失败，请检查文件权限、同名文件或存储位置是否只读"));return;}
+            boolean retained=result.equals(old)||persistRename(result);
+            nameCache.remove(result.toString());nameCache.remove(e.uri());
+            String actual=displayName(result);String label="已选择文件".equals(actual)?name:actual;
+            var changed=new MediaLibrary.Entry(result.toString(),label,e.video());
+            handler.post(()->applyRename(e.uri(),changed,retained));
+        });
+    }
+    private void applyRename(String old,MediaLibrary.Entry e,boolean retained){
+        MediaRef item=MediaRef.local(e);library.renamed(old,e);collectionsPanel.renamed(old,item);
+        var edit=mix.pref.edit();
+        for(int i=0;i<20;i++)if(old.equals(mix.pref.getString("recent"+i,"")))edit.putString("recent"+i,e.uri());
+        for(String k:new String[]{"a","b"})if(old.equals(mix.pref.getString(k,"")))edit.putString(k,e.uri()).putString(k+"n",e.name());
+        edit.apply();
+        if(selectedUri!=null&&old.equals(selectedUri.toString())){selectedUri=Uri.parse(e.uri());originalName=e.name();fileName.setText(e.name());nameResolved=true;}
+        PlaybackService svc=playbackService;
+        if(svc!=null){
+            svc.queue.order.renamed(old,item);
+            if(old.equals(svc.sourceUri)){
+                svc.sourceUri=e.uri();svc.sourceName=e.name();
+                svc.local(svc.player,item,svc.player.getCurrentPosition(),svc.player.getPlayWhenReady());
+            }
+            if(svc.trackB!=null&&old.equals(svc.trackB.uri()))svc.loadB(item,svc.second.getCurrentPosition(),svc.second.getPlayWhenReady());
+            svc.saveState();
+        }
+        if(!destroyed){renderLibrary(e.video());refresh();renameMessage("已改名为 "+e.name()+(retained?"":"，下次打开可能需要重新授权"));}
+    }
+    private void importFiles(boolean video){Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(video?"video/*":"audio/*");intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);startActivityForResult(intent,video?104:103);}
     private String displayName(Uri uri){String cached=nameCache.get(uri.toString());if(cached!=null)return cached;String name="已选择文件";try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null && c.moveToFirst() && c.getString(0)!=null && !c.getString(0).isBlank())name=c.getString(0);}catch(RuntimeException ignored){}nameCache.put(uri.toString(),name);return name;}
     private void importDocuments(Intent data,Boolean kind,boolean open){
         ArrayList<Uri> uris=new ArrayList<>();if(data.getClipData()!=null){for(int i=0;i<data.getClipData().getItemCount();i++)uris.add(data.getClipData().getItemAt(i).getUri());}else if(data.getData()!=null)uris.add(data.getData());
-        for(Uri uri:uris)if((data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION)!=0)try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException ignored){status.setText("文件提供方未允许长期访问，下次可能需要重新导入。");}
+        for(Uri uri:uris)if((data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION)!=0)if(!persistRename(uri)){status.setText("文件提供方未允许长期访问，下次可能需要重新导入。");}
         if(open && !uris.isEmpty())openFile(uris.get(0),0);
         fileLookup.execute(()->{ArrayList<MediaLibrary.Entry> entries=new ArrayList<>();for(Uri uri:uris){String mime=null;if(kind==null)try{mime=getContentResolver().getType(uri);}catch(RuntimeException ignored){}entries.add(new MediaLibrary.Entry(uri.toString(),displayName(uri),kind!=null?kind:mime!=null && mime.startsWith("video/")));}
             handler.post(()->{if(destroyed)return;for(MediaLibrary.Entry entry:entries){library.add(Uri.parse(entry.uri()),entry.name(),entry.video());if(playbackService!=null)playbackService.queue.order.update(MediaRef.local(entry));if(selectedUri!=null && selectedUri.toString().equals(entry.uri())){nameResolved=true;originalName=entry.name();fileName.setText(originalName);if(playbackService!=null)playbackService.sourceName=originalName;updateNotificationName();}}renderLibrary(false);renderLibrary(true);refresh();});});
@@ -815,11 +942,24 @@ public class MainActivity extends Activity {
     private void selectFile(){
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT); intent.addCategory(Intent.CATEGORY_OPENABLE); intent.setType("*/*");
         intent.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/*","video/*"});
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         startActivityForResult(intent,PICK_FILE);
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==621||request==622){
+            var prefs=getSharedPreferences("rename213",0);
+            var entry=library.find(prefs.getString("old",""));String name=prefs.getString("new","");
+            prefs.edit().clear().apply();
+            if(result!=RESULT_OK||entry==null||name.isEmpty())return;
+            if(request==621){
+                Uri picked=data==null?null:data.getData();
+                if(picked==null||!entry.uri().equals(picked.toString())){renameMessage("所选文件与原文件不一致，未改名");return;}
+                persistRename(picked);
+            }
+            renameSource(entry,name,request);
+            return;
+        }
         if(request==OnlinePanel.EXPORT || request==OnlinePanel.IMPORT){onlinePanel.backupResult(request,result,data);return;}
         if(request==Downloads.PICK){downloads.picked(result==RESULT_OK?data:null);return;}
         if(request==SAVE_FILE){if(result==RESULT_OK && data!=null && data.getData()!=null)saveCompletedFile(data.getData());else{finishExportUi();exportStatus.setText("已取消选择保存位置，可重新处理并保存。");}return;}
@@ -838,9 +978,13 @@ public class MainActivity extends Activity {
         player.setMediaItem(new MediaItem.Builder().setUri(uri).setMediaMetadata(playbackService.mediaTitle(originalName)).build(),Math.max(0,position));player.prepare();if(pendingPlay){player.play();pendingPlay=false;}refresh();
     }
     private java.util.List<MediaRef> localQueue(boolean video){java.util.List<MediaRef> result=new ArrayList<>();for(MediaLibrary.Entry e:library.list(video))result.add(MediaRef.local(e));return result;}
-    void startQueue(java.util.List<MediaRef> tracks,int index){if(playbackService==null){android.widget.Toast.makeText(this,"播放服务正在连接，请稍后重试",android.widget.Toast.LENGTH_SHORT).show();return;}onlinePanel.cancelResolve();if(fullscreen)exitFullscreen();playbackService.queue.start(tracks,index);showPage(0);refresh();}
+    void startQueue(java.util.List<MediaRef> tracks,int index){if(playbackService==null){android.widget.Toast.makeText(this,"播放服务正在连接，请稍后重试",android.widget.Toast.LENGTH_SHORT).show();return;}if(index<0||index>=tracks.size())return;
+        MediaRef item=tracks.get(index);
+        Runnable start=()->startTop(tracks,index);
+        if(playbackService.dual)mix.route(item,start);else start.run();}
+    void startTop(List<MediaRef> tracks,int index){remember(tracks.get(index));onlinePanel.cancelResolve();if(fullscreen)exitFullscreen();playbackService.queue.start(tracks,index);showPage(0);refresh();}
     private void enqueueNext(MediaRef item){if(!item.playable()){android.widget.Toast.makeText(this,"1.7已移除抖音链接功能",android.widget.Toast.LENGTH_SHORT).show();return;}if(playbackService==null || playbackService.sourceUri==null){android.widget.Toast.makeText(this,"请先播放一个文件，再安排下一首",android.widget.Toast.LENGTH_SHORT).show();return;}playbackService.queue.enqueue(item);android.widget.Toast.makeText(this,"已加入下一首播放："+item.title(),android.widget.Toast.LENGTH_SHORT).show();}
-    private void showQueue() {
+    void showQueue() {
         if (playbackService == null) return;
         if (queuePanel != null) queuePanel.close();
         List<MediaRef> available = new ArrayList<>(localQueue(false));
@@ -849,10 +993,10 @@ public class MainActivity extends Activity {
         queuePanel = new QueuePanel(this, playbackService.queue, this::refresh, available);
         queuePanel.show();
     }
-    private void choosePlaybackMode(){if(playbackService==null)return;new android.app.AlertDialog.Builder(this).setTitle("播放模式").setSingleChoiceItems(PlaybackOrder.LABELS,playbackService.queue.order.mode(),(d,which)->{playbackService.queue.setMode(which);refresh();d.dismiss();}).setNegativeButton("返回",null).show();}
+    void choosePlaybackMode(){if(playbackService==null)return;new android.app.AlertDialog.Builder(this).setTitle("播放模式").setSingleChoiceItems(PlaybackOrder.LABELS,playbackService.queue.order.mode(),(d,which)->{playbackService.queue.setMode(which);refresh();d.dismiss();}).setNegativeButton("返回",null).show();}
     private void refresh(){
         refreshTimerUi();
-        if(player==null)return;
+        if(player==null)return;mix.refresh();
         if(playbackService.sourceUri!=null && (selectedUri==null || !playbackService.sourceUri.equals(selectedUri.toString()))){handler.removeCallbacks(commitSeek);queuedSeek=C.TIME_UNSET;selectedUri=Uri.parse(playbackService.sourceUri);onlinePlayback=playbackService.onlineUrl!=null;originalName=playbackService.sourceName;nameResolved=true;fileName.setText(originalName);updateLibrarySelection();exportStatus.setText(onlinePlayback?"下载源视频后，可在视频列表处理并保存。":"戴耳机试听后，再保存当前效果。");}
         if(playbackService.queue.loading)status.setText("正在解析在线链接…");else if(!playbackService.queue.error.isEmpty())status.setText(playbackService.queue.error);
         long duration=player.getDuration(),position=player.getCurrentPosition();
@@ -881,7 +1025,7 @@ public class MainActivity extends Activity {
 
     // API 33+ uses the native back callback above; this override serves API 26-32 only.
     @android.annotation.SuppressLint("GestureBackNavigation")
-    @Override public void onBackPressed(){if(fullscreen)exitFullscreen();else super.onBackPressed();}
+    @Override public void onBackPressed(){if(fullscreen)exitFullscreen();else if(mix.focus>=0){mix.focus=-1;mix.layout();}else super.onBackPressed();}
     @Override public void onConfigurationChanged(android.content.res.Configuration configuration) {
         super.onConfigurationChanged(configuration);renderLibrary(true);onlinePanel.refreshLibrary();
         shell.post(() -> {
@@ -902,8 +1046,8 @@ public class MainActivity extends Activity {
         return GlassStyle.button(this, value, 16, primary ? GlassStyle.Material.PRIMARY : GlassStyle.Material.PANEL);
     }
     private void gap(LinearLayout parent,int size){View v=new View(this);parent.addView(v,new LinearLayout.LayoutParams(1,dp(size)));}
-    @Override protected void onStart(){super.onStart();visible=true;scheduleDetails();if(player!=null){player.setVideoSurfaceView(surface);playbackService.checkTimer();}handler.post(update);}
-    @Override protected void onStop(){visible=false;clearInlineControls();handler.removeCallbacks(update);if(player!=null)player.clearVideoSurfaceView(surface);super.onStop();}
+    @Override protected void onStart(){super.onStart();visible=true;scheduleDetails();if(player!=null){if(fullscreen)player.setVideoSurfaceView(surface);else mix.attach();playbackService.checkTimer();}handler.post(update);}
+    @Override protected void onStop(){visible=false;clearInlineControls();handler.removeCallbacks(update);if(player!=null)player.clearVideoSurfaceView(surface);Covers.stop();if(playbackService!=null){playbackService.saveState();mix.detach();mix.pref.edit().putInt("focused",mix.focus).putInt("page",activePage).putInt("biliTab",downloads.tab).putBoolean("videos",downloads.video).apply();}super.onStop();}
     @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);if(selectedUri!=null){state.putString("uri",selectedUri.toString());state.putString("onlineTitle",originalName);state.putLong("position",player!=null?player.getCurrentPosition():pendingPosition);state.putBoolean("fullscreen",fullscreen);state.putInt("previousOrientation",previousOrientation);}}
     @Override protected void onDestroy(){if(android.os.Build.VERSION.SDK_INT>=33 && fullBack!=null){getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(fullBack);fullBack=null;}destroyed=true;if(timerSheet!=null)timerSheet.dismiss();if(effectsDialog!=null)effectsDialog.dismiss();if(queuePanel!=null)queuePanel.close();downloads.close();onlinePanel.close();exporter.cancel();writer.shutdownNow();mediaReader.shutdownNow();fileLookup.shutdownNow();handler.removeCallbacksAndMessages(null);if(player!=null){player.clearVideoSurfaceView(surface);player.removeListener(playerListener);}if(bound)unbindService(connection);super.onDestroy();}
 }
